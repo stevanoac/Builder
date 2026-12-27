@@ -25,6 +25,22 @@ Never reuse Claude or Google subscription login tokens inside the plugin: both f
 - **[Commando](https://github.com/stevanoac/Commando)** v1.0.4 for commands, bundled into the plugin.
 - **Private** GitHub repo. Because WorldEdit is GPL-3.0, use GPL-3.0 if it goes public.
 
+## Code layout
+
+Everything is under `src/main/java/dev/stevanoac/builder/`, and the tests use the same folders.
+
+```
+Builder.java      starts the plugin and connects the pieces
+command/         /build and /builder, and their arguments
+chat/            how chat messages look
+ai/              choosing a model, retrying
+  provider/      Gemini, ChatGPT and its sign-in
+  request/       what the model is asked and how it must answer
+design/          checking a design and turning it into blocks, shapes, nature, drawings
+storage/         build history, objects, descriptions, references
+error/           errors shown to players
+```
+
 ## How a build works
 
 1. You run `/build <description>`, later with an optional reference folder.
