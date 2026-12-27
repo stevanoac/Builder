@@ -1,15 +1,19 @@
 package dev.stevanoac.builder;
 
 import com.sk89q.worldedit.extent.clipboard.Clipboard;
+import com.sk89q.worldedit.extent.clipboard.io.BuiltInClipboardFormat;
 import com.sk89q.worldedit.extent.clipboard.io.ClipboardFormat;
 import com.sk89q.worldedit.extent.clipboard.io.ClipboardFormats;
 import com.sk89q.worldedit.extent.clipboard.io.ClipboardReader;
+import com.sk89q.worldedit.extent.clipboard.io.ClipboardWriter;
 import com.sk89q.worldedit.math.BlockVector3;
 import com.sk89q.worldedit.world.block.BlockState;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -60,6 +64,28 @@ final class ObjectFolder {
         } catch (BuildException e) {
             problem.accept(e.getMessage());
             return objects;
+        }
+    }
+
+    /** Adds a .schem file. Never replaces an object the user already has. */
+    void save(String name, Clipboard clipboard) throws BuildException, IOException {
+        Path target = folder.toPath().resolve(name + ".schem");
+        BuildException taken = new BuildException("You already have an object called " + name + ". Pick another name.");
+        if (Files.exists(target) || Files.exists(folder.toPath().resolve(name + ".schematic"))) {
+            throw taken;
+        }
+        Files.createDirectories(folder.toPath());
+        // Written elsewhere first, so a build never reads half a file.
+        Path temporary = Files.createTempFile(folder.toPath(), name, ".tmp");
+        try {
+            try (ClipboardWriter writer = BuiltInClipboardFormat.SPONGE_V3_SCHEMATIC.getWriter(Files.newOutputStream(temporary))) {
+                writer.write(clipboard);
+            }
+            Files.move(temporary, target);
+        } catch (FileAlreadyExistsException e) {
+            throw taken;
+        } finally {
+            Files.deleteIfExists(temporary);
         }
     }
 

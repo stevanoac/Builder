@@ -35,8 +35,8 @@ final class Chat {
         line(to, "· ", NamedTextColor.DARK_GRAY, message, NamedTextColor.GRAY);
     }
 
-    static void built(Audience to, String name) {
-        to.sendMessage(Component.text()
+    static void built(Audience to, String name, boolean maySave) {
+        var line = Component.text()
                 .append(Component.text("✔ ", NamedTextColor.GREEN))
                 .append(Component.text("Built \"" + name + "\"  ", NamedTextColor.WHITE))
                 .append(Component.text("[Undo]", ACCENT)
@@ -46,7 +46,21 @@ final class Chat {
                 .append(Component.text("[Improve]", ACCENT)
                         .clickEvent(ClickEvent.runCommand("/build improve"))
                         .hoverEvent(Component.text("The AI looks at the build and fixes mistakes.\n"
-                                + "To ask for something, type /build improve <what to change>"))));
+                                + "To ask for something, type /build improve <what to change>")));
+        if (maySave) {
+            line.append(Component.text("  "))
+                    .append(Component.text("[Save]", ACCENT)
+                            .clickEvent(ClickEvent.suggestCommand("/build save "))
+                            .hoverEvent(Component.text("Keep it as an object for later builds")));
+        }
+        to.sendMessage(line);
+    }
+
+    static void saved(Audience to, String name) {
+        success(to, "Saved as \"" + name + "\". You can now ask for it in builds.");
+        to.sendMessage(Component.text("[Describe it]", ACCENT)
+                .clickEvent(ClickEvent.suggestCommand("/builder describe"))
+                .hoverEvent(Component.text("Lets the AI describe new objects, so it knows when to use them")));
     }
 
     static void help(Audience to, String currentModel) {
@@ -58,6 +72,7 @@ final class Chat {
         command(to, "/build --ref <folder> <description>", "Follow the style of your references", ClickEvent.suggestCommand("/build --ref "));
         command(to, "/build improve <what to change>", "Fix or change your last build", ClickEvent.suggestCommand("/build improve "));
         command(to, "/build undo", "Remove your last build", ClickEvent.runCommand("/build undo"));
+        command(to, "/build save <name>", "Keep your last build as an object", ClickEvent.suggestCommand("/build save "));
         command(to, "/builder model <name>", "Switch model", ClickEvent.suggestCommand("/builder model "));
         command(to, "/builder models", "List models", ClickEvent.runCommand("/builder models"));
         command(to, "/builder objects", "List your own objects", ClickEvent.runCommand("/builder objects"));

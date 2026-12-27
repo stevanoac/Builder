@@ -49,7 +49,7 @@ Each phase ends in something that works and is pushed to GitHub.
 | 4a. Improve | An [Improve] button and `/build improve <what to change>`: the AI sees pictures of the build and corrects it | Done |
 | 4b. References | Reference pictures and schematics for style | Done |
 | 4c. Object descriptions | The AI looks at each object once and saves a description you can edit | Done |
-| 5. Working with builds | Saving as `.schem`, undo that survives restarts, improving builds from before a restart | A build can be changed and reused |
+| 5. Working with builds (built, waiting for in-game test) | Saving as `.schem`, undo that survives restarts, improving builds from before a restart | A build can be changed and reused |
 | 6. Release (v1.0) | Claude, README, setup steps | Someone else could install it |
 
 Phase 4a is the real test of quality. If improved builds are still weak, change the approach before adding more. Claude can move earlier once the API credit is claimed, since it only needs a key.
@@ -81,6 +81,12 @@ References are for style, not for copying. Don't commit other people's images or
 - Descriptions are saved in `plugins/Builder/descriptions.yml`. Ones you wrote or changed are never overwritten.
 - Only new objects, or ones whose file changed, are described again.
 - Every build tells the model the descriptions, so file names don't matter.
+
+## Working with builds (Phase 5)
+
+- `/build save <name>` (admins) copies the space the build takes up, as it is in the world now, to `plugins/Builder/objects/<name>.schem`. It never replaces an existing object.
+- Each player's last 10 builds are kept in `plugins/Builder/history/`, so undo and improve work after a restart.
+- For every block it changes, the plugin remembers what was there, including the contents of chests and signs.
 
 ## Later, only if wanted
 

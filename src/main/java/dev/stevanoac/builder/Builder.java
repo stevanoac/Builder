@@ -16,6 +16,7 @@ public final class Builder extends JavaPlugin {
     private final ModelStream stream = new ModelStream(Duration.ofMinutes(2), Duration.ofMinutes(10));
     private final Designer designer = new Designer();
     private ChatGptLogin login;
+    private History history;
 
     @Override
     public void onEnable() {
@@ -37,11 +38,12 @@ public final class Builder extends JavaPlugin {
         File referenceFolder = new File(getDataFolder(), "references");
         referenceFolder.mkdirs();
         ReferenceFolder references = new ReferenceFolder(referenceFolder);
+        history = new History(new File(getDataFolder(), "history"), getLogger()::warning);
         Set<UUID> debugging = new HashSet<>();
         new Commando(this)
                 .registerAdapter(ModelName.class, new ModelName.Adapter(models::all))
                 .registerAdapter(ReferenceName.class, new ReferenceName.Adapter(references))
-                .register(new BuildCommand(this, models, designer, objects, references, debugging),
+                .register(new BuildCommand(this, models, designer, objects, references, history, debugging),
                         new BuilderCommand(this, models, designer, objects, descriptions, login, chatGpt, debugging));
 
         if (login.signedIn()) {
@@ -61,6 +63,9 @@ public final class Builder extends JavaPlugin {
     public void onDisable() {
         designer.close();
         stream.close();
+        if (history != null) {
+            history.close();
+        }
         if (login != null) {
             login.close();
         }
