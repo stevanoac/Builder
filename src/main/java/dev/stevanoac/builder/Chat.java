@@ -61,6 +61,7 @@ final class Chat {
         command(to, "/builder model <name>", "Switch model", ClickEvent.suggestCommand("/builder model "));
         command(to, "/builder models", "List models", ClickEvent.runCommand("/builder models"));
         command(to, "/builder objects", "List your own objects", ClickEvent.runCommand("/builder objects"));
+        command(to, "/builder describe", "Let the AI describe your objects", ClickEvent.runCommand("/builder describe"));
         command(to, "/builder login", "Use your ChatGPT plan", ClickEvent.runCommand("/builder login"));
         command(to, "/builder debug", "Toggle build progress messages", ClickEvent.runCommand("/builder debug"));
         String example = "/build a small stone watchtower";
@@ -98,9 +99,9 @@ final class Chat {
         }
         objects.forEach((name, object) -> to.sendMessage(Component.text()
                 .append(Component.text(name, NamedTextColor.WHITE))
-                .append(Component.text("  " + object.summary(), NamedTextColor.GRAY))
+                .append(Component.text("  " + (object.description().isEmpty() ? object.summary() : object.description()), NamedTextColor.GRAY))
                 .clickEvent(ClickEvent.suggestCommand("/build a small scene with my " + name))
-                .hoverEvent(Component.text("Click to use it in a build"))));
+                .hoverEvent(Component.text(object.summary() + "\nClick to use it in a build"))));
         to.sendMessage(Component.empty());
     }
 

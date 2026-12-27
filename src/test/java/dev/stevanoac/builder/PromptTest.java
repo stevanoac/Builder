@@ -29,6 +29,18 @@ class PromptTest {
     }
 
     @Test
+    void objectsAreListedWithTheirDescriptions() {
+        List<SavedObject.Cell> cells = List.of(new SavedObject.Cell(0, 0, 0, "stone"));
+        Map<String, SavedObject> objects = new java.util.LinkedHashMap<>();
+        objects.put("well", new SavedObject(1, 2, 3, cells, "A 100% %s stone well."));
+        objects.put("x1", new SavedObject(1, 2, 3, cells));
+        String instructions = Prompt.instructions(new DesignRequest("model", "a hut", 10, 200, objects));
+        assertTrue(instructions.contains("\"well\": 1x2x3, 100% stone. A 100% %s stone well.\n"), instructions);
+        assertTrue(instructions.contains("\"x1\": 1x2x3, 100% stone\n"), instructions);
+        assertTrue(instructions.contains("never judge by the name alone"), instructions);
+    }
+
+    @Test
     void feedbackComesFirst() {
         String input = input("a hut", "{\"name\":\"Hut\"}", "a taller roof", PICTURES);
         assertTrue(input.contains("a hut"), input);

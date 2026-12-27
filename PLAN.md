@@ -48,7 +48,7 @@ Each phase ends in something that works and is pushed to GitHub.
 | 3b. Nature and objects | Generated trees, rocks and terrain, placing your own `.schem` objects, rotated copies | Done |
 | 4a. Improve | An [Improve] button and `/build improve <what to change>`: the AI sees pictures of the build and corrects it | Done |
 | 4b. References | Reference pictures and schematics for style | Done |
-| 4c. Object descriptions | The AI looks at each object once and saves a description you can edit | The AI picks the right object, whatever its file is called |
+| 4c. Object descriptions (built, waiting for in-game test) | The AI looks at each object once and saves a description you can edit | The AI picks the right object, whatever its file is called |
 | 5. Working with builds | Saving as `.schem`, undo that survives restarts, improving builds from before a restart | A build can be changed and reused |
 | 6. Release (v1.0) | Claude, README, setup steps | Someone else could install it |
 
@@ -74,6 +74,13 @@ Put files in `plugins/Builder/references/<name>/` and run `/build --ref <name> .
 - [Improve] sends them again, so corrections keep the style.
 
 References are for style, not for copying. Don't commit other people's images or builds.
+
+## Object descriptions (Phase 4c)
+
+- `/builder describe` sends two drawings of each object to the current model, 8 objects per request. It never runs by itself.
+- Descriptions are saved in `plugins/Builder/descriptions.yml`. Ones you wrote or changed are never overwritten.
+- Only new objects, or ones whose file changed, are described again.
+- Every build tells the model the descriptions, so file names don't matter.
 
 ## Later, only if wanted
 

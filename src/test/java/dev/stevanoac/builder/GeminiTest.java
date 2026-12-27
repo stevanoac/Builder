@@ -183,6 +183,30 @@ class GeminiTest {
     }
 
     @Test
+    void sendsADescribeRequest() throws Exception {
+        Gemini gemini = gemini(200, events(text(0, "{}"), COMPLETED), false, Duration.ofSeconds(5), Duration.ofSeconds(5));
+        SavedObject object = new SavedObject(1, 1, 1, List.of(new SavedObject.Cell(0, 0, 0, "stone")));
+        DescribeRequest request = new DescribeRequest("model", List.of(
+                new DescribeRequest.Item("a", object, List.of(new byte[] {1}, new byte[] {2})),
+                new DescribeRequest.Item("b", object, List.of(new byte[] {3}))));
+
+        gemini.design(request, log::add);
+
+        JsonObject sent = JsonParser.parseString(requestBody).getAsJsonObject();
+        assertEquals(request.instructions(), sent.get("system_instruction").getAsString());
+        JsonArray input = sent.getAsJsonArray("input");
+        assertEquals(request.input(), input.get(0).getAsJsonObject().get("text").getAsString());
+        assertEquals(4, input.size());
+        for (int i = 1; i <= 3; i++) {
+            assertArrayEquals(new byte[] {(byte) i},
+                    Base64.getDecoder().decode(input.get(i).getAsJsonObject().get("data").getAsString()));
+        }
+        JsonObject schema = sent.getAsJsonObject("response_format").getAsJsonObject("schema");
+        assertTrue(schema.getAsJsonObject("properties").has("descriptions"));
+        assertTrue(!requestBody.contains("additionalProperties"));
+    }
+
+    @Test
     void explainsHttpErrors() throws IOException {
         assertTrue(error(400, "[{\"error\":{\"message\":\"no\",\"details\":[{\"reason\":\"API_KEY_INVALID\"}]}}]").contains("keys.yml"));
         assertTrue(error(400, "[{\"error\":{\"message\":\"bad model\"}}]").contains("bad model"));

@@ -75,12 +75,9 @@ final class ReferenceFolder {
 
     private static DesignRequest.Reference schematic(File file, ToIntFunction<String> colour) throws IOException {
         SavedObject object = ObjectFolder.read(file, MAX_SCHEMATIC_SIZE);
-        List<Blueprint.Voxel> voxels = object.cells().stream()
-                .map(cell -> new Blueprint.Voxel(cell.x(), cell.y(), cell.z(), cell.block(), false, false, 0))
-                .toList();
-        // The two corner views already show all four sides.
+
         return new DesignRequest.Reference("a Minecraft build drawn from its south-east and north-west corners, "
-                + object.summary(), Picture.views(voxels, colour).subList(0, 2));
+                + object.summary(), object.drawings(colour));
     }
 
     private static DesignRequest.Reference picture(File file) throws IOException {

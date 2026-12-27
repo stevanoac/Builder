@@ -32,7 +32,8 @@ public final class Builder extends JavaPlugin {
         Models models = new Models(this, gemini, chatGpt);
         File objectFolder = new File(getDataFolder(), "objects");
         objectFolder.mkdirs();
-        ObjectFolder objects = new ObjectFolder(objectFolder);
+        Descriptions descriptions = new Descriptions(new File(getDataFolder(), "descriptions.yml"));
+        ObjectFolder objects = new ObjectFolder(objectFolder, descriptions);
         File referenceFolder = new File(getDataFolder(), "references");
         referenceFolder.mkdirs();
         ReferenceFolder references = new ReferenceFolder(referenceFolder);
@@ -41,7 +42,7 @@ public final class Builder extends JavaPlugin {
                 .registerAdapter(ModelName.class, new ModelName.Adapter(models::all))
                 .registerAdapter(ReferenceName.class, new ReferenceName.Adapter(references))
                 .register(new BuildCommand(this, models, designer, objects, references, debugging),
-                        new BuilderCommand(this, models, objects, login, chatGpt, debugging));
+                        new BuilderCommand(this, models, designer, objects, descriptions, login, chatGpt, debugging));
 
         if (login.signedIn()) {
             Thread.startVirtualThread(() -> {

@@ -15,22 +15,33 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
 import java.util.logging.Level;
 
 @Command(name = "builder", permission = "builder.admin", console = true, description = "Builder settings")
 final class BuilderCommand {
 
+    // Two drawings each. Few enough that the model still looks closely at every one.
+    private static final int PER_REQUEST = 8;
+
     private final JavaPlugin plugin;
     private final Models models;
+    private final Designer designer;
     private final ObjectFolder objects;
+    private final Descriptions descriptions;
+    private final AtomicBoolean describing = new AtomicBoolean();
     private final ChatGptLogin login;
     private final ChatGpt chatGpt;
     private final Set<UUID> debugging;
 
-    BuilderCommand(JavaPlugin plugin, Models models, ObjectFolder objects, ChatGptLogin login, ChatGpt chatGpt, Set<UUID> debugging) {
+    BuilderCommand(JavaPlugin plugin, Models models, Designer designer, ObjectFolder objects, Descriptions descriptions,
+                   ChatGptLogin login, ChatGpt chatGpt, Set<UUID> debugging) {
         this.plugin = plugin;
         this.models = models;
+        this.designer = designer;
         this.objects = objects;
+        this.descriptions = descriptions;
         this.login = login;
         this.chatGpt = chatGpt;
         this.debugging = debugging;
@@ -95,6 +106,77 @@ final class BuilderCommand {
                 problems.forEach(problem -> Chat.error(sender, problem));
             });
         });
+    }
+
+    @Command(name = "describe", description = "Let the AI describe your objects")
+    public void describe(CommandSender sender) {
+        if (!describing.compareAndSet(false, true)) {
+            Chat.info(sender, "Already describing your objects.");
+            return;
+        }
+        String model = models.current();
+        plugin.reloadConfig();
+        int maxSize = Math.clamp(plugin.getConfig().getInt("max-size", 64), 1, 256);
+        inBackground(() -> {
+            try {
+                describe(sender, model, maxSize);
+            } catch (BuildException e) {
+                tell(sender, Chat::error, e.getMessage());
+            } catch (RuntimeException e) {
+                plugin.getLogger().log(Level.SEVERE, "Unexpected error while describing objects", e);
+                tell(sender, Chat::error, "Something broke in the plugin: " + e + ". Details are in the console.");
+            } finally {
+                describing.set(false);
+            }
+        });
+    }
+
+    private void describe(CommandSender sender, String model, int maxSize) throws BuildException {
+        // Stops here if the file has a mistake. Loading would only mention it and go on.
+        descriptions.missing(Map.of());
+        Map<String, SavedObject> found = objects.load(maxSize, problem -> tell(sender, Chat::error, problem));
+        List<Map.Entry<String, SavedObject>> missing = List.copyOf(descriptions.missing(found).entrySet());
+        if (missing.isEmpty()) {
+            tell(sender, Chat::info, found.isEmpty() ? "No objects yet. Put .schem or .schematic files in plugins/Builder/objects."
+                    : "All " + found.size() + " objects have a description. You can change them in plugins/Builder/descriptions.yml.");
+            return;
+        }
+        tell(sender, Chat::info, "Sending drawings of " + count(missing.size()) + " to " + model
+                + (Models.isChatGpt(model) ? ", using your ChatGPT plan" : "") + ". This can take a few minutes.");
+        int saved = 0;
+        for (int start = 0; start < missing.size(); start += PER_REQUEST) {
+            DescribeRequest request = new DescribeRequest(model, missing.subList(start, Math.min(start + PER_REQUEST, missing.size()))
+                    .stream().map(entry -> new DescribeRequest.Item(entry.getKey(), entry.getValue(),
+                            entry.getValue().drawings(BuildCommand::colour))).toList());
+            try {
+                Map<String, String> written = request.parse(designer.design(models.provider(model), request,
+                        plugin.getLogger()::info, line -> tell(sender, Chat::info, line)).join());
+                // Saved after every request, so a failure later on doesn't waste the ones before it.
+                descriptions.save(found, written);
+                saved += written.size();
+            } catch (CompletionException e) {
+                String reason = e.getCause() instanceof BuildException cause ? cause.getMessage() : e.toString();
+                throw new BuildException(reason + (saved == 0 ? "" : " The first " + saved + " descriptions are saved.")
+                        + " Run /builder describe again to continue.");
+            }
+            if (start + PER_REQUEST < missing.size()) {
+                tell(sender, Chat::info, "Described " + saved + " of " + missing.size() + ".");
+            }
+        }
+        tell(sender, Chat::success, "Described " + count(saved) + ". See them with /builder objects, or change them in plugins/Builder/descriptions.yml."
+                + (saved < missing.size() ? " The model skipped " + (missing.size() - saved) + ": run it again for those." : ""));
+    }
+
+    private static String count(int objects) {
+        return objects == 1 ? "1 object" : objects + " objects";
+    }
+
+    /** Logs to the console and tells the sender. Safe from any thread. */
+    private void tell(CommandSender sender, BiConsumer<CommandSender, String> kind, String message) {
+        if (sender instanceof Player) {
+            plugin.getLogger().info(message);
+        }
+        onMainThread(() -> kind.accept(sender, message));
     }
 
     @Command(name = "login", description = "Use your ChatGPT plan")

@@ -177,6 +177,32 @@ class ChatGptTest {
     }
 
     @Test
+    void sendsADescribeRequest() throws Exception {
+        events(delta("output_text", "{}"), COMPLETED);
+        SavedObject object = new SavedObject(1, 1, 1, List.of(new SavedObject.Cell(0, 0, 0, "stone")));
+        DescribeRequest request = new DescribeRequest("gpt", List.of(
+                new DescribeRequest.Item("a", object, List.of(new byte[] {1}, new byte[] {2})),
+                new DescribeRequest.Item("b", object, List.of(new byte[] {3}))));
+
+        chatGpt.design(request, log::add);
+
+        JsonObject sent = JsonParser.parseString(bodies.getFirst()).getAsJsonObject();
+        assertEquals(request.instructions(), sent.get("instructions").getAsString());
+        JsonArray content = sent.getAsJsonArray("input").get(0).getAsJsonObject().getAsJsonArray("content");
+        assertEquals(request.input(), content.get(0).getAsJsonObject().get("text").getAsString());
+        assertEquals(4, content.size());
+        for (int i = 1; i <= 3; i++) {
+            String url = content.get(i).getAsJsonObject().get("image_url").getAsString();
+            assertArrayEquals(new byte[] {(byte) i}, Base64.getDecoder().decode(url.substring(url.indexOf(',') + 1)));
+        }
+        JsonObject schema = sent.getAsJsonObject("text").getAsJsonObject("format").getAsJsonObject("schema");
+        assertEquals(request.schema(), schema);
+        assertFalse(schema.get("additionalProperties").getAsBoolean());
+        assertFalse(schema.getAsJsonObject("properties").getAsJsonObject("descriptions").getAsJsonObject("items")
+                .get("additionalProperties").getAsBoolean());
+    }
+
+    @Test
     void refreshesTheTokenOnceAfter401() throws Exception {
         reply(401, "{\"detail\":\"expired\"}");
         events(delta("output_text", "{}"), COMPLETED);

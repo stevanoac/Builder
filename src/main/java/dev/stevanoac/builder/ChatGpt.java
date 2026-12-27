@@ -76,7 +76,7 @@ final class ChatGpt implements Provider {
     }
 
     @Override
-    public String design(DesignRequest request, Consumer<String> log) throws BuildException, InterruptedException {
+    public String design(ModelRequest request, Consumer<String> log) throws BuildException, InterruptedException {
         try {
             String token = tokens.accessToken();
             boolean refreshed = false;
@@ -104,7 +104,7 @@ final class ChatGpt implements Provider {
         return HttpRequest.newBuilder(URI.create(base + path)).header("Authorization", "Bearer " + token);
     }
 
-    private String attempt(DesignRequest request, String token, boolean reasoning, Consumer<String> log)
+    private String attempt(ModelRequest request, String token, boolean reasoning, Consumer<String> log)
             throws BuildException, InterruptedException {
         HttpRequest.Builder post = authorized("/responses", token)
                 .header("Content-Type", "application/json")
@@ -150,7 +150,7 @@ final class ChatGpt implements Provider {
         });
     }
 
-    private static String body(DesignRequest request, boolean reasoning) {
+    private static String body(ModelRequest request, boolean reasoning) {
         JsonObject message = new JsonObject();
         message.addProperty("role", "user");
         message.add("content", content(request));
@@ -161,13 +161,13 @@ final class ChatGpt implements Provider {
         format.addProperty("type", "json_schema");
         format.addProperty("name", "build");
         format.addProperty("strict", true);
-        format.add("schema", Prompt.schema());
+        format.add("schema", request.schema());
         JsonObject text = new JsonObject();
         text.add("format", format);
 
         JsonObject body = new JsonObject();
         body.addProperty("model", request.model());
-        body.addProperty("instructions", Prompt.instructions(request));
+        body.addProperty("instructions", request.instructions());
         body.add("input", input);
         body.addProperty("store", false);
         body.addProperty("stream", true);
@@ -180,8 +180,8 @@ final class ChatGpt implements Provider {
         return body.toString();
     }
 
-    private static JsonElement content(DesignRequest request) {
-        JsonPrimitive text = new JsonPrimitive(Prompt.input(request));
+    private static JsonElement content(ModelRequest request) {
+        JsonPrimitive text = new JsonPrimitive(request.input());
         List<byte[]> pictures = request.pictures();
         if (pictures.isEmpty()) {
             return text;

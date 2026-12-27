@@ -27,9 +27,11 @@ final class ObjectFolder {
     private static final long MAX_BYTES = 5_000_000;
 
     private final File folder;
+    private final Descriptions descriptions;
 
-    ObjectFolder(File folder) {
+    ObjectFolder(File folder, Descriptions descriptions) {
         this.folder = folder;
+        this.descriptions = descriptions;
     }
 
     /** Reads every file. Slow, so never call it on the main thread. Files that can't be used are explained to {@code problem}. */
@@ -53,7 +55,12 @@ final class ObjectFolder {
                 problem.accept("Skipped object " + file.getName() + ": " + e.getMessage());
             }
         }
-        return objects;
+        try {
+            return descriptions.applyTo(objects);
+        } catch (BuildException e) {
+            problem.accept(e.getMessage());
+            return objects;
+        }
     }
 
     static SavedObject read(File file, int maxSize) throws IOException {

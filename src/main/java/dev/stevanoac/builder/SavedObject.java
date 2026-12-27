@@ -3,12 +3,28 @@ package dev.stevanoac.builder;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 
 /** One of the user's own schematic files. Cells start at 0,0,0 and leave out air. */
-record SavedObject(int sizeX, int sizeY, int sizeZ, List<Cell> cells) {
+record SavedObject(int sizeX, int sizeY, int sizeZ, List<Cell> cells, String description) {
 
     record Cell(int x, int y, int z, String block) {}
+
+    SavedObject(int sizeX, int sizeY, int sizeZ, List<Cell> cells) {
+        this(sizeX, sizeY, sizeZ, cells, "");
+    }
+
+    SavedObject describedAs(String description) {
+        return new SavedObject(sizeX, sizeY, sizeZ, cells, description);
+    }
+
+    /** The two corner views, which together show all four sides. */
+    List<byte[]> drawings(ToIntFunction<String> colour) {
+        return Picture.views(cells.stream()
+                .map(cell -> new Blueprint.Voxel(cell.x(), cell.y(), cell.z(), cell.block(), false, false, 0))
+                .toList(), colour).subList(0, 2);
+    }
 
     /** The size and main blocks, so a file's name doesn't have to explain what it is. */
     String summary() {

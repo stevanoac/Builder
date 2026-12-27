@@ -35,7 +35,7 @@ final class Gemini implements Provider {
     }
 
     @Override
-    public String design(DesignRequest request, Consumer<String> log) throws BuildException, InterruptedException {
+    public String design(ModelRequest request, Consumer<String> log) throws BuildException, InterruptedException {
         String apiKey = key.get();
         if (apiKey == null || apiKey.isBlank()) {
             throw new BuildException("Add your Gemini API key to plugins/Builder/keys.yml first.");
@@ -83,12 +83,10 @@ final class Gemini implements Provider {
         });
     }
 
-    private static String body(DesignRequest request) {
-        JsonObject schema = Prompt.schema();
+    private static String body(ModelRequest request) {
+        JsonObject schema = request.schema();
         // Only OpenAI's strict mode wants this keyword.
-        schema.remove("additionalProperties");
-        schema.getAsJsonObject("properties").getAsJsonObject("parts").getAsJsonObject("items")
-                .remove("additionalProperties");
+        removeAdditionalProperties(schema);
 
         JsonObject format = new JsonObject();
         format.addProperty("type", "text");
@@ -100,7 +98,7 @@ final class Gemini implements Provider {
 
         JsonObject body = new JsonObject();
         body.addProperty("model", request.model());
-        body.addProperty("system_instruction", Prompt.instructions(request));
+        body.addProperty("system_instruction", request.instructions());
         body.add("input", input(request));
         body.add("response_format", format);
         body.add("generation_config", config);
@@ -109,8 +107,17 @@ final class Gemini implements Provider {
         return body.toString();
     }
 
-    private static JsonElement input(DesignRequest request) {
-        JsonPrimitive text = new JsonPrimitive(Prompt.input(request));
+    private static void removeAdditionalProperties(JsonElement element) {
+        if (element instanceof JsonObject object) {
+            object.remove("additionalProperties");
+            object.asMap().values().forEach(Gemini::removeAdditionalProperties);
+        } else if (element instanceof JsonArray array) {
+            array.forEach(Gemini::removeAdditionalProperties);
+        }
+    }
+
+    private static JsonElement input(ModelRequest request) {
+        JsonPrimitive text = new JsonPrimitive(request.input());
         List<byte[]> pictures = request.pictures();
         if (pictures.isEmpty()) {
             return text;

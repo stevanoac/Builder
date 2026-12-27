@@ -388,7 +388,7 @@ final class BuildCommand {
     }
 
     /** The colour a map shows for this block, which is close to its average colour. */
-    private static int colour(String block) {
+    static int colour(String block) {
         int colour = Bukkit.createBlockData(block).getMapColor().asRGB();
         // Maps leave out glass, torches and the like, which would come out black.
         return colour == 0 ? 0xCFE3EA : colour;

@@ -172,9 +172,11 @@ final class Prompt {
         }
         return "a finished model made by the user. When one fits, prefer it over the generated shapes, and vary between\n"
                 + "  similar ones. Put only its name in \"blocks\". Corner 1 is its lowest corner, and its front faces \"direction\"\n"
-                + "  (south if you use \"up\"). Names may be unclear, so judge by the size (x, y, z) and main blocks:\n"
+                + "  (south if you use \"up\"). Names may be unclear, so never judge by the name alone: go by the description where\n"
+                + "  there is one, otherwise by the size (x, y, z) and main blocks:\n"
                 + objects.entrySet().stream()
-                .map(e -> "  \"" + e.getKey() + "\": " + e.getValue().summary())
+                .map(e -> "  \"" + e.getKey() + "\": " + e.getValue().summary()
+                        + (e.getValue().description().isEmpty() ? "" : ". " + e.getValue().description()))
                 .collect(Collectors.joining("\n"));
     }
 

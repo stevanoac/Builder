@@ -25,7 +25,7 @@ final class Designer {
      * Completes with the design JSON, or with a BuildException. {@code log} gets progress and {@code retrying} gets
      * each retry. Both are called from a background thread.
      */
-    CompletableFuture<String> design(Provider provider, DesignRequest request, Consumer<String> log,
+    CompletableFuture<String> design(Provider provider, ModelRequest request, Consumer<String> log,
                                      Consumer<String> retrying) {
         CompletableFuture<String> result = new CompletableFuture<>();
         executor.execute(() -> {
@@ -43,7 +43,7 @@ final class Designer {
         return result;
     }
 
-    private String attempts(Provider provider, DesignRequest request, Consumer<String> log, Consumer<String> retrying)
+    private String attempts(Provider provider, ModelRequest request, Consumer<String> log, Consumer<String> retrying)
             throws BuildException, InterruptedException {
         for (int retries = 0; ; retries++) {
             UnavailableException failure;

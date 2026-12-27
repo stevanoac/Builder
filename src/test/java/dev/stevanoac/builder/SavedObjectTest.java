@@ -18,4 +18,15 @@ class SavedObjectTest {
 
         assertEquals("3x5x3, 75% birch_leaves, 25% birch_log", tree.summary());
     }
+
+    @Test
+    void describingKeepsTheObjectAndItsSummary() {
+        SavedObject rock = new SavedObject(1, 1, 1, List.of(new SavedObject.Cell(0, 0, 0, "stone")));
+        SavedObject described = rock.describedAs("A rock");
+
+        assertEquals("", rock.description());
+        assertEquals("A rock", described.description());
+        assertEquals(rock.cells(), described.cells());
+        assertEquals(rock.summary(), described.summary());
+    }
 }
