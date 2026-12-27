@@ -14,6 +14,7 @@ import org.bukkit.Location;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.structure.Mirror;
+import org.bukkit.block.structure.StructureRotation;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -25,6 +26,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.logging.Level;
 
@@ -39,15 +41,17 @@ final class BuildCommand {
     private final JavaPlugin plugin;
     private final Models models;
     private final Designer designer;
+    private final ObjectFolder objects;
     private final Set<UUID> debugging;
     private final Set<UUID> waiting = new HashSet<>();
     private final Map<UUID, String> lastRequest = new HashMap<>();
     private final Map<UUID, Deque<EditSession>> history = new HashMap<>();
 
-    BuildCommand(JavaPlugin plugin, Models models, Designer designer, Set<UUID> debugging) {
+    BuildCommand(JavaPlugin plugin, Models models, Designer designer, ObjectFolder objects, Set<UUID> debugging) {
         this.plugin = plugin;
         this.models = models;
         this.designer = designer;
+        this.objects = objects;
         this.debugging = debugging;
     }
 
@@ -103,16 +107,19 @@ final class BuildCommand {
                 + ". This can take a few minutes.");
         report(id, player.getName() + " asked " + model + " for: " + request);
 
-        designer.design(models.provider(model), new DesignRequest(model, request, maxSize, maxBlocks),
-                        line -> report(id, line), line -> announce(id, line))
-                // Still on the background thread: working out the shapes of a big design would freeze the server.
-                .thenApply(answer -> {
-                    try {
-                        return Blueprint.parse(answer, maxSize, maxBlocks, BuildCommand::isRealBlock);
-                    } catch (BuildException e) {
-                        throw new CompletionException(e);
-                    }
-                })
+        CompletableFuture
+                .supplyAsync(() -> objects.load(maxSize, line -> report(id, line)), Thread::startVirtualThread)
+                .thenCompose(saved -> designer.design(models.provider(model),
+                                new DesignRequest(model, request, maxSize, maxBlocks, saved),
+                                line -> report(id, line), line -> announce(id, line))
+                        // Still on the background thread: working out the shapes of a big design would freeze the server.
+                        .thenApply(answer -> {
+                            try {
+                                return Blueprint.parse(answer, maxSize, maxBlocks, saved, BuildCommand::isRealBlock);
+                            } catch (BuildException e) {
+                                throw new CompletionException(e);
+                            }
+                        }))
                 .whenComplete((blueprint, error) ->
                         onMainThread(() -> finish(id, model, origin, facing, blueprint, error)));
     }
@@ -233,16 +240,17 @@ final class BuildCommand {
         try (session) {
             for (Blueprint.Voxel voxel : blueprint.voxels()) {
                 BlockState state = states.computeIfAbsent(
-                        new BlockLook(voxel.block(), voxel.flipX(), voxel.flipZ()), BlockLook::state);
+                        new BlockLook(voxel.block(), voxel.flipX(), voxel.flipZ(), voxel.turns()), BlockLook::state);
                 session.setBlock(offset.add(voxel.x(), voxel.y(), voxel.z()), state);
             }
         }
     }
 
-    private record BlockLook(String block, boolean flipX, boolean flipZ) {
+    private record BlockLook(String block, boolean flipX, boolean flipZ, int turns) {
 
         BlockState state() {
             BlockData data = Bukkit.createBlockData(block);
+            data.rotate(StructureRotation.values()[turns]);
             if (flipX) {
                 data.mirror(Mirror.FRONT_BACK);
             }

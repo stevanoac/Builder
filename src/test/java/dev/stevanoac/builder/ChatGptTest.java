@@ -15,6 +15,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -30,7 +31,7 @@ class ChatGptTest {
     private record Reply(int status, String body) {
     }
 
-    private static final DesignRequest REQUEST = new DesignRequest("gpt", "a hut", 10, 200);
+    private static final DesignRequest REQUEST = new DesignRequest("gpt", "a hut", 10, 200, Map.of());
     private static final String COMPLETED = "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\","
             + "\"usage\":{\"input_tokens\":1,\"output_tokens\":2,\"output_tokens_details\":{\"reasoning_tokens\":3}}}}";
 

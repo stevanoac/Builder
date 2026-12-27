@@ -30,11 +30,14 @@ public final class Builder extends JavaPlugin {
         // Read for every build, so a new key works without a restart.
         Gemini gemini = new Gemini(stream, () -> YamlConfiguration.loadConfiguration(keys).getString("google", "").trim());
         Models models = new Models(this, gemini, chatGpt);
+        File objectFolder = new File(getDataFolder(), "objects");
+        objectFolder.mkdirs();
+        ObjectFolder objects = new ObjectFolder(objectFolder);
         Set<UUID> debugging = new HashSet<>();
         new Commando(this)
                 .registerAdapter(ModelName.class, new ModelName.Adapter(models::all))
-                .register(new BuildCommand(this, models, designer, debugging),
-                        new BuilderCommand(this, models, login, chatGpt, debugging));
+                .register(new BuildCommand(this, models, designer, objects, debugging),
+                        new BuilderCommand(this, models, objects, login, chatGpt, debugging));
 
         if (login.signedIn()) {
             Thread.startVirtualThread(() -> {

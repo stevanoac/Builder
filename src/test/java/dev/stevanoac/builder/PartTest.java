@@ -17,6 +17,7 @@ import static dev.stevanoac.builder.Part.Direction.EAST;
 import static dev.stevanoac.builder.Part.Direction.UP;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PartTest {
@@ -166,5 +167,11 @@ class PartTest {
             assertFalse(inside.isEmpty());
             assertTrue(inside.stream().noneMatch(reached::contains));
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Part.Shape.class, names = {"TREE", "PINE", "PALM", "ROCK", "HILL", "TERRAIN", "OBJECT"})
+    void generatedAndCopiedShapesHaveNoCellsOfTheirOwn(Part.Shape shape) {
+        assertThrows(IllegalStateException.class, () -> cells(shape, UP, false, 0, 0, 0, 2, 2, 2));
     }
 }

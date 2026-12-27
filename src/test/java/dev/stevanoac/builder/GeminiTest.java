@@ -33,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class GeminiTest {
 
     private static final String COMPLETED = completed("completed");
-    private static final DesignRequest REQUEST = new DesignRequest("model", "a hut", 10, 200);
+    private static final DesignRequest REQUEST = new DesignRequest("model", "a hut", 10, 200, Map.of());
 
     private final List<String> log = new CopyOnWriteArrayList<>();
     private final List<AutoCloseable> open = new ArrayList<>();

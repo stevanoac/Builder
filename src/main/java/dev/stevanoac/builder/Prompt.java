@@ -3,6 +3,9 @@ package dev.stevanoac.builder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import java.util.Map;
+import java.util.stream.Collectors;
+
 /** What every provider is asked: the instructions and the shape of the answer. */
 final class Prompt {
 
@@ -21,12 +24,21 @@ final class Prompt {
             - cone, pyramid: round or square base, narrowing to a tip toward "direction".
             - ramp: a slope that rises toward "direction" (north, south, east or west).
             - line: one block thick, straight from corner 1 to corner 2, also diagonally. Join several for curves.
+            - tree, pine, palm: a natural tree filling the space, trunk at the bottom centre. In "blocks", logs become the
+              trunk and the rest the leaves. Logs alone make a dead tree. Each one grows differently.
+            - rock: a natural boulder.
+            - hill: a solid mound, highest near the middle and fading out at the edges. Also good for islands.
+            - terrain: solid rolling ground over the whole space, with its surface between y1 and y2.
+              For hill and terrain, "blocks" is not a mix but layers: the surface, the soil under it, then the core.
+            - object: %3$s
             Odd widths give round shapes a clean centre. Shapes that ignore "direction" still need a value: use "up".
 
             "hollow": true keeps only the outer shell, including flat ends and floors. A hollow ramp is just the sloped surface.
             "blocks" lists the blocks to mix at random. Repeat one to make it more common, or list one for a plain surface.
-            "mirror" also places a copy across the middle of the build: "x" copies between west and east, "z" between north
-            and south, "both" to all four corners. Block directions are flipped for you, so design one side only.
+            "copies" repeats a part around the middle of the build, so design one side only. "mirror_x" copies between west
+            and east, "mirror_z" between north and south, "mirror_both" to all four corners. "turn_2" adds a copy turned
+            halfway round, "turn_4" one for each side of a square build. Block directions are adjusted for you.
+            Copied parts must stay within size_x and size_z.
 
             Rules:
             - Parts are placed in order and later parts overwrite earlier ones. Carve doors, windows and rooms with "air".
@@ -45,7 +57,9 @@ final class Prompt {
             - Choose a small palette. Mix similar blocks on large surfaces, and keep frames and edges plain.
             - Give walls depth with pillars, ledges and recessed windows.
             - For statues, vehicles and animals, get the outline and proportions right first, then add details.
-            - For nature, overlap several uneven shapes and avoid symmetry.
+            - For nature, use hill, terrain, rock and the tree shapes instead of building them from basic shapes. Vary their
+              sizes, overlap hills, and avoid symmetry. Place the ground first: trees, rocks and objects are then moved onto
+              its surface. Buildings are not, so give them a solid foundation reaching down into the ground.
             - For pixel art and text, stand it upright, one block thick, and read it from the south side.
             """;
 
@@ -60,7 +74,8 @@ final class Prompt {
                  "type": "object",
                  "properties": {
                    "shape": {"type": "string",
-                             "enum": ["box", "sphere", "dome", "cylinder", "cone", "pyramid", "ramp", "line"]},
+                             "enum": ["box", "sphere", "dome", "cylinder", "cone", "pyramid", "ramp", "line",
+                                      "tree", "pine", "palm", "rock", "hill", "terrain", "object"]},
                    "x1": {"type": "integer"},
                    "y1": {"type": "integer"},
                    "z1": {"type": "integer"},
@@ -69,11 +84,12 @@ final class Prompt {
                    "z2": {"type": "integer"},
                    "direction": {"type": "string", "enum": ["up", "down", "north", "south", "east", "west"]},
                    "hollow": {"type": "boolean"},
-                   "mirror": {"type": "string", "enum": ["none", "x", "z", "both"]},
+                   "copies": {"type": "string",
+                              "enum": ["none", "mirror_x", "mirror_z", "mirror_both", "turn_2", "turn_4"]},
                    "blocks": {"type": "array", "items": {"type": "string"},
-                              "description": "Block IDs with optional states"}
+                              "description": "Block IDs with optional states, or one object name"}
                  },
-                 "required": ["shape", "x1", "y1", "z1", "x2", "y2", "z2", "direction", "hollow", "mirror", "blocks"],
+                 "required": ["shape", "x1", "y1", "z1", "x2", "y2", "z2", "direction", "hollow", "copies", "blocks"],
                  "additionalProperties": false}}
              },
              "required": ["name", "size_x", "size_z", "parts"],
@@ -81,7 +97,18 @@ final class Prompt {
             """;
 
     static String instructions(DesignRequest r) {
-        return INSTRUCTIONS.formatted(r.maxSize() - 1, r.maxBlocks());
+        return INSTRUCTIONS.formatted(r.maxSize() - 1, r.maxBlocks(), objects(r.objects()));
+    }
+
+    private static String objects(Map<String, SavedObject> objects) {
+        if (objects.isEmpty()) {
+            return "not available, so never use it.";
+        }
+        return "a finished model made by the user. Use one when it fits. Put only its name in \"blocks\". Corner 1 is its\n"
+                + "  lowest corner, and its front faces \"direction\" (south if you use \"up\"). Names and sizes (x, y, z): "
+                + objects.entrySet().stream()
+                .map(e -> "\"" + e.getKey() + "\" " + e.getValue().sizeX() + "x" + e.getValue().sizeY() + "x" + e.getValue().sizeZ())
+                .collect(Collectors.joining(", ")) + ".";
     }
 
     /** A fresh copy, so a provider may change it. */

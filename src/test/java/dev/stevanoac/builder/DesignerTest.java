@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Timeout;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -22,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Timeout(8)
 class DesignerTest {
 
-    private static final DesignRequest REQUEST = new DesignRequest("model", "a hut", 10, 200);
+    private static final DesignRequest REQUEST = new DesignRequest("model", "a hut", 10, 200, Map.of());
 
     private final List<String> log = new CopyOnWriteArrayList<>();
     private final AtomicInteger calls = new AtomicInteger();

@@ -9,6 +9,9 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletionException;
@@ -19,13 +22,15 @@ final class BuilderCommand {
 
     private final JavaPlugin plugin;
     private final Models models;
+    private final ObjectFolder objects;
     private final ChatGptLogin login;
     private final ChatGpt chatGpt;
     private final Set<UUID> debugging;
 
-    BuilderCommand(JavaPlugin plugin, Models models, ChatGptLogin login, ChatGpt chatGpt, Set<UUID> debugging) {
+    BuilderCommand(JavaPlugin plugin, Models models, ObjectFolder objects, ChatGptLogin login, ChatGpt chatGpt, Set<UUID> debugging) {
         this.plugin = plugin;
         this.models = models;
+        this.objects = objects;
         this.login = login;
         this.chatGpt = chatGpt;
         this.debugging = debugging;
@@ -74,6 +79,20 @@ final class BuilderCommand {
                 } else if (login.signedIn()) {
                     Chat.manageUsage(sender);
                 }
+            });
+        });
+    }
+
+    @Command(name = "objects", description = "List your own objects")
+    public void objects(CommandSender sender) {
+        plugin.reloadConfig();
+        int maxSize = Math.clamp(plugin.getConfig().getInt("max-size", 64), 1, 256);
+        inBackground(() -> {
+            List<String> problems = new ArrayList<>();
+            Map<String, SavedObject> found = objects.load(maxSize, problems::add);
+            onMainThread(() -> {
+                Chat.objects(sender, found);
+                problems.forEach(problem -> Chat.error(sender, problem));
             });
         });
     }

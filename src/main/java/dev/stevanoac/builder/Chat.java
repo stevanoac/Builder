@@ -9,6 +9,7 @@ import net.kyori.adventure.text.format.TextDecoration;
 
 import java.net.URI;
 import java.util.List;
+import java.util.Map;
 
 /** All chat output. Dynamic text only ever goes into Component.text, so it is never parsed as markup. */
 final class Chat {
@@ -52,6 +53,7 @@ final class Chat {
         command(to, "/build undo", "Remove your last build", ClickEvent.runCommand("/build undo"));
         command(to, "/builder model <name>", "Switch model", ClickEvent.suggestCommand("/builder model "));
         command(to, "/builder models", "List models", ClickEvent.runCommand("/builder models"));
+        command(to, "/builder objects", "List your own objects", ClickEvent.runCommand("/builder objects"));
         command(to, "/builder login", "Use your ChatGPT plan", ClickEvent.runCommand("/builder login"));
         command(to, "/builder debug", "Toggle build progress messages", ClickEvent.runCommand("/builder debug"));
         String example = "/build a small stone watchtower";
@@ -78,6 +80,20 @@ final class Chat {
                     .clickEvent(ClickEvent.runCommand("/builder model " + model))
                     .hoverEvent(Component.text("Use this model")));
         }
+        to.sendMessage(Component.empty());
+    }
+
+    static void objects(Audience to, Map<String, SavedObject> objects) {
+        to.sendMessage(Component.empty());
+        to.sendMessage(Component.text("Objects", ACCENT, TextDecoration.BOLD));
+        if (objects.isEmpty()) {
+            to.sendMessage(Component.text("None yet. Put .schem files in plugins/Builder/objects.", NamedTextColor.GRAY));
+        }
+        objects.forEach((name, object) -> to.sendMessage(Component.text()
+                .append(Component.text(name, NamedTextColor.WHITE))
+                .append(Component.text("  " + object.sizeX() + "x" + object.sizeY() + "x" + object.sizeZ(), NamedTextColor.GRAY))
+                .clickEvent(ClickEvent.suggestCommand("/build a small scene with my " + name))
+                .hoverEvent(Component.text("Click to use it in a build"))));
         to.sendMessage(Component.empty());
     }
 
