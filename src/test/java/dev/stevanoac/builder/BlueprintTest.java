@@ -84,6 +84,14 @@ class BlueprintTest {
         }
     }
 
+    @Test
+    void unchangedPartsStayTheSameWhenOthersChange() throws BuildException {
+        String wall = part("box", "0,1,0,3,4,4", "none", "stone", "stone", "cobblestone");
+        List<Blueprint.Voxel> before = parse(wall).voxels();
+        List<Blueprint.Voxel> after = parse(part("box", "0,0,0,3,0,4", "none", "dirt", "sand"), wall).voxels();
+        assertEquals(before, after.subList(after.size() - before.size(), after.size()));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"lava", "minecraft:lava[level=0]", "TNT", "repeating_command_block", "fire", "nether_portal", "not_a_block"})
     void rejectsDangerousAndUnknownBlocks(String block) {

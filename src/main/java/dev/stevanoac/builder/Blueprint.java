@@ -28,7 +28,7 @@ record Blueprint(String name, List<Voxel> voxels, int parts) {
     /** Turn first, then flip. turns = clockwise quarter turns seen from above, 0-3. */
     record Voxel(int x, int y, int z, String block, boolean flipX, boolean flipZ, int turns) {}
 
-    private record Spec(Part part, Assembly.Copies copies, List<String> blocks) {}
+    private record Spec(Part part, Assembly.Copies copies, List<String> blocks, long seed) {}
 
     static Blueprint parse(String json, int maxSize, long maxBlocks, Map<String, SavedObject> objects,
                            Predicate<String> isRealBlock) throws BuildException {
@@ -56,12 +56,13 @@ record Blueprint(String name, List<Voxel> voxels, int parts) {
             throw tooBig(maxSize);
         }
 
-        Random random = new Random(json.hashCode());
         Palette palette = new Palette(isRealBlock);
         Assembly assembly = new Assembly(sizeX, sizeZ);
         long written = 0, scanned = 0;
         for (Spec spec : specs) {
             Part part = spec.part;
+            // Seeded per part, so a corrected design keeps its unchanged trees and block mixes.
+            Random random = new Random(spec.seed);
             if (outside(part.x1(), part.x2(), maxSize) || outside(part.y1(), part.y2(), maxSize)
                     || outside(part.z1(), part.z2(), maxSize)) {
                 throw tooBig(maxSize);
@@ -252,7 +253,7 @@ record Blueprint(String name, List<Voxel> voxels, int parts) {
                 new Part(shape, direction, hollow.getAsBoolean(),
                         whole(part, "x1"), whole(part, "y1"), whole(part, "z1"),
                         whole(part, "x2"), whole(part, "y2"), whole(part, "z2")),
-                Assembly.Copies.valueOf(word(part, "copies")), blocks);
+                Assembly.Copies.valueOf(word(part, "copies")), blocks, part.toString().hashCode() * 0x9E3779B97F4A7C15L);
     }
 
     private static int whole(JsonObject object, String key) {

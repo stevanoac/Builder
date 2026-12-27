@@ -4,11 +4,13 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -151,7 +153,7 @@ final class ChatGpt implements Provider {
     private static String body(DesignRequest request, boolean reasoning) {
         JsonObject message = new JsonObject();
         message.addProperty("role", "user");
-        message.addProperty("content", request.description());
+        message.add("content", content(request));
         JsonArray input = new JsonArray();
         input.add(message);
 
@@ -176,6 +178,26 @@ final class ChatGpt implements Provider {
             body.add("reasoning", summary);
         }
         return body.toString();
+    }
+
+    private static JsonElement content(DesignRequest request) {
+        JsonPrimitive text = new JsonPrimitive(Prompt.input(request));
+        if (request.revision() == null || request.revision().pictures().isEmpty()) {
+            return text;
+        }
+        JsonObject first = new JsonObject();
+        first.addProperty("type", "input_text");
+        first.add("text", text);
+        JsonArray content = new JsonArray();
+        content.add(first);
+        for (byte[] picture : request.revision().pictures()) {
+            JsonObject image = new JsonObject();
+            image.addProperty("type", "input_image");
+            image.addProperty("image_url", "data:image/png;base64," + Base64.getEncoder().encodeToString(picture));
+            image.addProperty("detail", "auto");
+            content.add(image);
+        }
+        return content;
     }
 
     private static void finished(JsonObject response, ModelStream.Draft draft) {

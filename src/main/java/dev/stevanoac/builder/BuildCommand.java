@@ -5,6 +5,7 @@ import com.sk89q.worldedit.WorldEdit;
 import com.sk89q.worldedit.WorldEditException;
 import com.sk89q.worldedit.bukkit.BukkitAdapter;
 import com.sk89q.worldedit.math.BlockVector3;
+import com.sk89q.worldedit.world.World;
 import com.sk89q.worldedit.world.block.BlockState;
 import dev.stevanoac.commando.annotation.Command;
 import dev.stevanoac.commando.annotation.Default;
@@ -23,14 +24,16 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IntSummaryStatistics;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.function.BiConsumer;
 import java.util.logging.Level;
 
-/** /build &lt;description&gt; and /build undo. Everything here runs on the main thread; only the web request doesn't. */
+/** /build &lt;description&gt;, improve, undo and retry. Everything here runs on the main thread; only the web request doesn't. */
 @Command(name = "build", permission = "builder.build", description = "Design and place a build with AI")
 final class BuildCommand {
 
@@ -44,8 +47,13 @@ final class BuildCommand {
     private final ObjectFolder objects;
     private final Set<UUID> debugging;
     private final Set<UUID> waiting = new HashSet<>();
-    private final Map<UUID, String> lastRequest = new HashMap<>();
-    private final Map<UUID, Deque<EditSession>> history = new HashMap<>();
+    private final Map<UUID, BiConsumer<Player, String>> lastRequest = new HashMap<>();
+    private final Map<UUID, Deque<Placed>> history = new HashMap<>();
+
+    private record Design(String json, Blueprint blueprint) {}
+
+    /** A build in the world. {@code improves} means it took the place of the one before it in the history. */
+    private record Placed(EditSession session, boolean improves, String description, Design design, BlockVector3 offset) {}
 
     BuildCommand(JavaPlugin plugin, Models models, Designer designer, ObjectFolder objects, Set<UUID> debugging) {
         this.plugin = plugin;
@@ -71,23 +79,43 @@ final class BuildCommand {
             help(player);
             return;
         }
-        design(player, models.current(), String.join(" ", description));
+        design(player, models.current(), String.join(" ", description), null, "");
+    }
+
+    @Command(name = "improve", description = "Fix or change your last build")
+    public void improve(Player player, String[] changes) {
+        Placed build = last(player.getUniqueId());
+        if (build == null) {
+            Chat.info(player, "Nothing to improve yet. Builds from before a restart can't be improved.");
+            return;
+        }
+        design(player, models.current(), build.description, build, String.join(" ", changes));
+    }
+
+    private Placed last(UUID id) {
+        Deque<Placed> builds = history.get(id);
+        return builds == null ? null : builds.peek();
     }
 
     @Command(name = "retry", description = "Try your last build again with another model")
     public void retry(Player player, ModelName model) {
-        String request = lastRequest.get(player.getUniqueId());
+        BiConsumer<Player, String> request = lastRequest.get(player.getUniqueId());
         if (request == null) {
             Chat.info(player, "Nothing to retry yet.");
             return;
         }
-        design(player, model.id(), request);
+        request.accept(player, model.id());
     }
 
-    private void design(Player player, String model, String request) {
+    /** Designs something new, or a better version of {@code target} if that isn't null. */
+    private void design(Player player, String model, String description, Placed target, String feedback) {
         UUID id = player.getUniqueId();
         if (waiting.contains(id)) {
             Chat.info(player, "Still working on your last build.");
+            return;
+        }
+        if (target != null && last(id) != target) {
+            Chat.info(player, "That isn't your last build anymore, so it can't be improved.");
             return;
         }
 
@@ -102,29 +130,36 @@ final class BuildCommand {
         Location origin = player.getLocation();
         BlockFace facing = player.getFacing();
         waiting.add(id);
-        lastRequest.put(id, request);
-        Chat.info(player, "Designing with " + model + (Models.isChatGpt(model) ? ", using your ChatGPT plan" : "")
+        lastRequest.put(id, (who, other) -> design(who, other, description, target, feedback));
+        Chat.info(player, (target == null ? "Designing with " : "Improving \"" + target.design.blueprint.name() + "\" with ") + model + (Models.isChatGpt(model) ? ", using your ChatGPT plan" : "")
                 + ". This can take a few minutes.");
-        report(id, player.getName() + " asked " + model + " for: " + request);
+        report(id, player.getName() + " asked " + model + (target == null ? " for: " + description
+                : " to improve \"" + target.design.blueprint.name() + "\": " + (feedback.isEmpty() ? "find mistakes" : feedback)));
 
         CompletableFuture
                 .supplyAsync(() -> objects.load(maxSize, line -> report(id, line)), Thread::startVirtualThread)
                 .thenCompose(saved -> designer.design(models.provider(model),
-                                new DesignRequest(model, request, maxSize, maxBlocks, saved),
+                                new DesignRequest(model, description, maxSize, maxBlocks, saved, revision(target, feedback)),
                                 line -> report(id, line), line -> announce(id, line))
                         // Still on the background thread: working out the shapes of a big design would freeze the server.
                         .thenApply(answer -> {
                             try {
-                                return Blueprint.parse(answer, maxSize, maxBlocks, saved, BuildCommand::isRealBlock);
+                                return new Design(answer, Blueprint.parse(answer, maxSize, maxBlocks, saved, BuildCommand::isRealBlock));
                             } catch (BuildException e) {
                                 throw new CompletionException(e);
                             }
                         }))
-                .whenComplete((blueprint, error) ->
-                        onMainThread(() -> finish(id, model, origin, facing, blueprint, error)));
+                .whenComplete((design, error) -> onMainThread(() ->
+                        finish(id, model, description, target, feedback, origin, facing, design, error)));
     }
 
-    private void finish(UUID id, String model, Location origin, BlockFace facing, Blueprint blueprint, Throwable error) {
+    private static DesignRequest.Revision revision(Placed target, String feedback) {
+        return target == null ? null : new DesignRequest.Revision(target.design.json, feedback,
+                Picture.views(target.design.blueprint.voxels(), BuildCommand::colour));
+    }
+
+    private void finish(UUID id, String model, String description, Placed target, String feedback, Location origin,
+                        BlockFace facing, Design design, Throwable error) {
         waiting.remove(id);
         Player player = Bukkit.getPlayer(id);
         if (error != null) {
@@ -150,9 +185,21 @@ final class BuildCommand {
             plugin.getLogger().info("Design finished, but the player left, so nothing was placed.");
             return;
         }
+        if (target != null && last(id) != target) {
+            fail(player, "You removed that build while it was being improved, so nothing was placed.");
+            return;
+        }
+        Blueprint blueprint = design.blueprint;
         try {
             long started = System.nanoTime();
-            place(id, blueprint, origin, facing);
+            if (target == null) {
+                World world = BukkitAdapter.adapt(origin.getWorld());
+                place(id, world, false, description, design, inFrontOf(origin, facing, blueprint));
+            } else {
+                // Later improvements must know about this change, or they might take it back.
+                String wanted = feedback.isEmpty() ? description : description + "\nLater change: " + feedback;
+                place(id, target.session.getWorld(), true, wanted, design, target.offset);
+            }
             report(id, "Placed \"" + blueprint.name() + "\": " + blueprint.parts() + " parts, "
                     + blueprint.voxels().size() + " blocks in "
                     + (System.nanoTime() - started) / 1_000_000 + " ms");
@@ -200,19 +247,18 @@ final class BuildCommand {
         }
     }
 
-    /** Places the build in front of where the player stood, centred on them, with its lowest layer at their feet. */
-    private void place(UUID id, Blueprint blueprint, Location origin, BlockFace facing) throws BuildException, WorldEditException {
+    /** What to add to a design's coordinates so it's in front of the player, centred on them, with its lowest layer at their feet. */
+    private static BlockVector3 inFrontOf(Location origin, BlockFace facing, Blueprint blueprint) {
         int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
-        int maxX = 0, maxY = 0, maxZ = 0;
+        int maxX = 0, maxZ = 0;
         for (Blueprint.Voxel voxel : blueprint.voxels()) {
             minX = Math.min(minX, voxel.x());
             minY = Math.min(minY, voxel.y());
             minZ = Math.min(minZ, voxel.z());
             maxX = Math.max(maxX, voxel.x());
-            maxY = Math.max(maxY, voxel.y());
             maxZ = Math.max(maxZ, voxel.z());
         }
-        int sizeX = maxX - minX + 1, sizeY = maxY - minY + 1, sizeZ = maxZ - minZ + 1;
+        int sizeX = maxX - minX + 1, sizeZ = maxZ - minZ + 1;
 
         int startX = switch (facing) {
             case EAST -> origin.getBlockX() + GAP;
@@ -224,16 +270,27 @@ final class BuildCommand {
             case NORTH -> origin.getBlockZ() - GAP - sizeZ + 1;
             default -> origin.getBlockZ() - sizeZ / 2;
         };
-        int startY = origin.getBlockY();
-        if (startY < origin.getWorld().getMinHeight() || startY + sizeY > origin.getWorld().getMaxHeight()) {
-            throw new BuildException("There isn't enough height here: the build is " + sizeY + " blocks tall.");
+        return BlockVector3.at(startX - minX, origin.getBlockY() - minY, startZ - minZ);
+    }
+
+    private void place(UUID id, World world, boolean improves, String description, Design design, BlockVector3 offset)
+            throws BuildException, WorldEditException {
+        Blueprint blueprint = design.blueprint;
+        IntSummaryStatistics heights = blueprint.voxels().stream().mapToInt(Blueprint.Voxel::y).summaryStatistics();
+        if (heights.getMin() + offset.y() < world.getMinY() || heights.getMax() + offset.y() > world.getMaxY()) {
+            throw new BuildException("There isn't enough height here: the build is "
+                    + (heights.getMax() - heights.getMin() + 1) + " blocks tall.");
         }
 
-        BlockVector3 offset = BlockVector3.at(startX - minX, startY - minY, startZ - minZ);
-        EditSession session = WorldEdit.getInstance().newEditSession(BukkitAdapter.adapt(origin.getWorld()));
-        Deque<EditSession> builds = history.computeIfAbsent(id, key -> new ArrayDeque<>());
+        Deque<Placed> builds = history.computeIfAbsent(id, key -> new ArrayDeque<>());
+        if (improves) {
+            try (EditSession restore = WorldEdit.getInstance().newEditSession(world)) {
+                builds.element().session.undo(restore);
+            }
+        }
+        EditSession session = WorldEdit.getInstance().newEditSession(world);
         // Recorded before placing, so a build that fails halfway can still be undone.
-        builds.push(session);
+        builds.push(new Placed(session, improves, description, design, offset));
         if (builds.size() > UNDO_LIMIT) {
             builds.removeLast();
         }
@@ -264,18 +321,38 @@ final class BuildCommand {
 
     @Command(name = "undo", description = "Remove your last build")
     public void undo(Player player) {
-        Deque<EditSession> builds = history.get(player.getUniqueId());
-        if (builds == null || builds.isEmpty()) {
+        Placed build = last(player.getUniqueId());
+        if (build == null) {
             Chat.info(player, "Nothing to undo.");
             return;
         }
-        EditSession build = builds.peek();
-        try (EditSession session = WorldEdit.getInstance().newEditSession(build.getWorld())) {
-            build.undo(session);
+        boolean restored = undoLast(history.get(player.getUniqueId()));
+        report(player.getUniqueId(), player.getName() + " undid " + (restored ? "their last improvement" : "their last build"));
+        Chat.success(player, restored ? "Improvement removed. The version before it is back." : "Build removed.");
+    }
+
+    /** Returns whether an earlier version of the same build was put back. */
+    private static boolean undoLast(Deque<Placed> builds) {
+        Placed build = builds.element();
+        try (EditSession session = WorldEdit.getInstance().newEditSession(build.session.getWorld())) {
+            build.session.undo(session);
         }
         builds.pop();
-        report(player.getUniqueId(), player.getName() + " undid their last build");
-        Chat.success(player, "Build removed.");
+        if (!build.improves || builds.isEmpty()) {
+            return false;
+        }
+        Placed before = builds.element();
+        try (EditSession session = WorldEdit.getInstance().newEditSession(before.session.getWorld())) {
+            before.session.redo(session);
+        }
+        return true;
+    }
+
+    /** The colour a map shows for this block, which is close to its average colour. */
+    private static int colour(String block) {
+        int colour = Bukkit.createBlockData(block).getMapColor().asRGB();
+        // Maps leave out glass, torches and the like, which would come out black.
+        return colour == 0 ? 0xCFE3EA : colour;
     }
 
     private static boolean isRealBlock(String block) {

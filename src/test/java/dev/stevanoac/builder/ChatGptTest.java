@@ -1,5 +1,6 @@
 package dev.stevanoac.builder;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpServer;
@@ -14,12 +15,15 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -138,6 +142,33 @@ class ChatGptTest {
         assertEquals(1, log.stream().filter("Thinking: Planning walls"::equals).count(), log.toString());
         assertTrue(log.getLast().contains("1 in, 2 out, 3 thinking"), log.toString());
         assertTrue(log.stream().noneMatch(line -> line.contains("secret")));
+    }
+
+    @Test
+    void sendsPicturesAfterTheText() throws Exception {
+        byte[] one = {(byte) 0x89, 'P', 'N', 'G', 0};
+        byte[] two = {-1, -2};
+        DesignRequest revised = new DesignRequest("gpt", "a hut", 10, 200, Map.of(),
+                new DesignRequest.Revision("{}", "", List.of(one, two)));
+        events(delta("output_text", "{}"), COMPLETED);
+        chatGpt.design(revised, log::add);
+
+        JsonArray content = JsonParser.parseString(bodies.getFirst()).getAsJsonObject().getAsJsonArray("input")
+                .get(0).getAsJsonObject().getAsJsonArray("content");
+        assertEquals(3, content.size());
+        JsonObject text = content.get(0).getAsJsonObject();
+        assertEquals(Set.of("type", "text"), text.keySet());
+        assertEquals("input_text", text.get("type").getAsString());
+        assertEquals(Prompt.input(revised), text.get("text").getAsString());
+        for (int i = 0; i < 2; i++) {
+            JsonObject image = content.get(i + 1).getAsJsonObject();
+            assertEquals(Set.of("type", "image_url", "detail"), image.keySet());
+            assertEquals("input_image", image.get("type").getAsString());
+            assertEquals("auto", image.get("detail").getAsString());
+            String url = image.get("image_url").getAsString();
+            assertTrue(url.startsWith("data:image/png;base64,"), url);
+            assertArrayEquals(i == 0 ? one : two, Base64.getDecoder().decode(url.substring(url.indexOf(',') + 1)));
+        }
     }
 
     @Test

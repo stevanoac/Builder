@@ -1,5 +1,6 @@
 package dev.stevanoac.builder;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpServer;
@@ -14,9 +15,11 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -24,6 +27,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -144,6 +148,33 @@ class GeminiTest {
         assertTrue(log.contains("Thinking: Planning walls"), log.toString());
         assertTrue(log.getLast().contains("3 thinking"), log.toString());
         assertTrue(log.stream().noneMatch(line -> line.contains("secret-key")));
+    }
+
+    @Test
+    void sendsPicturesAfterTheText() throws Exception {
+        Gemini gemini = gemini(200, events(text(0, "{}"), COMPLETED), false, Duration.ofSeconds(5), Duration.ofSeconds(5));
+        design(gemini, log).get(5, TimeUnit.SECONDS);
+        assertEquals("\"a hut\"", JsonParser.parseString(requestBody).getAsJsonObject().get("input").toString());
+
+        byte[] one = {(byte) 0x89, 'P', 'N', 'G', 0};
+        byte[] two = {-1, -2};
+        DesignRequest revised = new DesignRequest("model", "a hut", 10, 200, Map.of(),
+                new DesignRequest.Revision("{}", "", List.of(one, two)));
+        gemini.design(revised, log::add);
+
+        JsonArray input = JsonParser.parseString(requestBody).getAsJsonObject().getAsJsonArray("input");
+        assertEquals(3, input.size());
+        JsonObject text = input.get(0).getAsJsonObject();
+        assertEquals(Set.of("type", "text"), text.keySet());
+        assertEquals("text", text.get("type").getAsString());
+        assertEquals(Prompt.input(revised), text.get("text").getAsString());
+        for (int i = 0; i < 2; i++) {
+            JsonObject image = input.get(i + 1).getAsJsonObject();
+            assertEquals(Set.of("type", "data", "mime_type"), image.keySet());
+            assertEquals("image", image.get("type").getAsString());
+            assertEquals("image/png", image.get("mime_type").getAsString());
+            assertArrayEquals(i == 0 ? one : two, Base64.getDecoder().decode(image.get("data").getAsString()));
+        }
     }
 
     @Test

@@ -41,7 +41,12 @@ final class Chat {
                 .append(Component.text("Built \"" + name + "\"  ", NamedTextColor.WHITE))
                 .append(Component.text("[Undo]", ACCENT)
                         .clickEvent(ClickEvent.runCommand("/build undo"))
-                        .hoverEvent(Component.text("Remove your last build"))));
+                        .hoverEvent(Component.text("Remove your last build")))
+                .append(Component.text("  "))
+                .append(Component.text("[Improve]", ACCENT)
+                        .clickEvent(ClickEvent.runCommand("/build improve"))
+                        .hoverEvent(Component.text("The AI looks at the build and fixes mistakes.\n"
+                                + "To ask for something, type /build improve <what to change>"))));
     }
 
     static void help(Audience to, String currentModel) {
@@ -50,6 +55,7 @@ final class Chat {
                 .append(Component.text("Builder", ACCENT, TextDecoration.BOLD))
                 .append(Component.text("  " + currentModel, NamedTextColor.GRAY)));
         command(to, "/build <description>", "Design and place a build", ClickEvent.suggestCommand("/build "));
+        command(to, "/build improve <what to change>", "Fix or change your last build", ClickEvent.suggestCommand("/build improve "));
         command(to, "/build undo", "Remove your last build", ClickEvent.runCommand("/build undo"));
         command(to, "/builder model <name>", "Switch model", ClickEvent.suggestCommand("/builder model "));
         command(to, "/builder models", "List models", ClickEvent.runCommand("/builder models"));

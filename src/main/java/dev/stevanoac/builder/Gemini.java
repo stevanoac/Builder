@@ -1,10 +1,14 @@
 package dev.stevanoac.builder;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 
 import java.net.URI;
 import java.net.http.HttpRequest;
+import java.util.Base64;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -96,12 +100,32 @@ final class Gemini implements Provider {
         JsonObject body = new JsonObject();
         body.addProperty("model", request.model());
         body.addProperty("system_instruction", Prompt.instructions(request));
-        body.addProperty("input", request.description());
+        body.add("input", input(request));
         body.add("response_format", format);
         body.add("generation_config", config);
         body.addProperty("store", false);
         body.addProperty("stream", true);
         return body.toString();
+    }
+
+    private static JsonElement input(DesignRequest request) {
+        JsonPrimitive text = new JsonPrimitive(Prompt.input(request));
+        if (request.revision() == null || request.revision().pictures().isEmpty()) {
+            return text;
+        }
+        JsonObject first = new JsonObject();
+        first.addProperty("type", "text");
+        first.add("text", text);
+        JsonArray input = new JsonArray();
+        input.add(first);
+        for (byte[] picture : request.revision().pictures()) {
+            JsonObject image = new JsonObject();
+            image.addProperty("type", "image");
+            image.addProperty("data", Base64.getEncoder().encodeToString(picture));
+            image.addProperty("mime_type", "image/png");
+            input.add(image);
+        }
+        return input;
     }
 
     private static String finish(JsonObject interaction, ModelStream.Draft draft) throws BuildException {

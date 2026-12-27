@@ -96,8 +96,47 @@ final class Prompt {
              "additionalProperties": false}
             """;
 
+    private static final String PICTURES = """
+            Pictures of the current design, in order: from the south-east corner, from the north-west corner, the front
+            seen from the south, and the top (north up). Every block is drawn as a full cube in one flat colour, so stairs,
+            slabs, doors, fences, glass and plants look like solid cubes. That is NOT a mistake. Insides aren't visible.
+            In a corner view a floating block can look attached to what is behind it, so check it in the other pictures.""";
+
+    private static final String ANSWER = """
+            Return the complete corrected design, not only the changes. Repeat parts that don't change exactly, with the
+            same values and order, so they come out identical (random mixes and generated trees depend on it). Keep the
+            build in the same coordinates so it stays in the same spot. The same rules as in the instructions apply.""";
+
     static String instructions(DesignRequest r) {
         return INSTRUCTIONS.formatted(r.maxSize() - 1, r.maxBlocks(), objects(r.objects()));
+    }
+
+    /** The user message: the description, or for a revision everything needed to correct the earlier design. */
+    static String input(DesignRequest r) {
+        DesignRequest.Revision revision = r.revision();
+        if (revision == null) {
+            return r.description();
+        }
+        boolean pictures = !revision.pictures().isEmpty();
+        StringBuilder input = new StringBuilder("Correct a design you made earlier.\n\nThe original request:\n")
+                .append(r.description())
+                .append("\n\nThe current design:\n")
+                .append(revision.design());
+        if (pictures) {
+            input.append("\n\n").append(PICTURES);
+        }
+        input.append("\n\nWhat to do:\n");
+        if (revision.feedback().isEmpty()) {
+            input.append("Compare the ").append(pictures ? "pictures" : "design").append(" with the request and find real ")
+                    .append("mistakes: floating or missing blocks, gaps, holes in roofs and walls, wrong proportions, things ")
+                    .append("facing or placed wrongly, blocked entrances, plain or unfinished areas. Fix them and improve ")
+                    .append("the weakest areas.");
+        } else {
+            input.append("First and foremost, do what the user asks. Also fix clear mistakes, and keep everything else.\n")
+                    .append("The user asks:\n")
+                    .append(revision.feedback());
+        }
+        return input.append("\n\n").append(ANSWER).toString();
     }
 
     private static String objects(Map<String, SavedObject> objects) {
