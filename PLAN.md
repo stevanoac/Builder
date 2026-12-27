@@ -1,18 +1,10 @@
 # Builder: plan
 
-A Paper plugin that makes PvP arenas: type `/build a small desert duel arena`, an AI model designs it, the server places it, and you save it as a `.schem`.
+A Paper plugin that builds whatever you describe: type `/build a small stone watchtower`, an AI model designs it, and the server places it.
 
-Researched 2026-12-27. Provider rules change often, so recheck them when you reach each provider phase.
+It is a general building tool. Houses, statues, terrain, ships and PvP arenas are all just things you can ask for, so no feature is made for only one of them.
 
-## Goal
-
-Themed 1v1 duel arenas for custom practice plugins. Fair and playable comes first, pretty second: an open middle, detail around the edges, mirrored cover.
-
-Styles, in order:
-
-1. **Flat themed arenas:** square platform, border, objects on top (desert, ice, library).
-2. **Buildings and city scenes.**
-3. **Floating islands**, like [OriginBuilds' 15 Duel Arenas](https://builtbybit.com/resources/15-duel-pvp-arenas-vol1.42409/).
+Researched 2026-12-27. Provider rules change often, so recheck them when you reach each provider.
 
 ## Model access
 
@@ -20,64 +12,53 @@ All three work as plain HTTPS calls from the plugin. No command-line tools neede
 
 | Provider | Route | Cost | Catches |
 |---|---|---|---|
-| Google | Free-tier Gemini API key from AI Studio | Free | The AI Pro plan does not pay for these calls. Free-tier prompts are used to improve Google's products. The top models (Carbon, Neon, 3.1 Pro) are paid only. Start with `gemini-3.8-flash`, compare with `gemini-4-hydrogen`. |
-| Anthropic | API key, paid by the [monthly API credit for Max](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans) | Included in Max | Claimable around 2027-01-02. Separate from Claude usage limits. Don't set the key as `ANTHROPIC_API_KEY` on the PC, or Claude Code will use it instead of the plan. |
+| Google | Free-tier Gemini API key from AI Studio | Free | Often overloaded (seen 2026-12-27). Free-tier prompts are used to improve Google's products. The top models (Carbon, Neon, 3.1 Pro) are paid only. |
 | OpenAI | [Sign in with ChatGPT, local app flow](https://developers.openai.com/siwc/token-sharing-open-source), which spends the plan's usage | Included in Plus | Preview feature. OpenCode appeared to use the plan on 2026-12-27. The offer lasts 4 months. Requires streaming requests. |
+| Anthropic | API key, paid by the [monthly API credit for Max](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans) | Included in Max | Claimable around 2027-01-02. Separate from Claude usage limits. Don't set the key as `ANTHROPIC_API_KEY` on the PC, or Claude Code will use it instead of the plan. |
 
 Never reuse Claude or Google subscription login tokens inside the plugin: both forbid it. Keys and logins are never committed.
 
 ## Target
 
 - **Paper 26.3**, **Java 25**, Maven, running on a local PC.
-- **WorldEdit** for placing, undo and `.schem` files. FastAsyncWorldEdit should drop in if arenas get large.
+- **WorldEdit** for placing, undo and `.schem` files. FastAsyncWorldEdit should drop in if builds get large.
 - **[Commando](https://github.com/stevanoac/Commando)** v1.0.4 for commands, bundled into the plugin.
 - **Private** GitHub repo. Because WorldEdit is GPL-3.0, use GPL-3.0 if it goes public.
 
 ## How a build works
 
-1. You run `/build <description>`, optionally with a reference folder.
-2. **Plan:** the model picks the theme, size, block palette and layout.
-3. **Design:** it answers with building instructions (boxes, cylinders, domes, lines, patterns, scatter, placed objects). It designs one half; the plugin mirrors or rotates it.
-4. **Check:** the plugin verifies block names, size limit, no dangerous blocks, mirrored spawns, a floor without holes and a closed boundary.
-5. **Look and fix:** the plugin draws views of the design, sends them back, and the model corrects it. At most 3 rounds.
-6. WorldEdit places it.
+1. You run `/build <description>`, later with an optional reference folder.
+2. The model answers with building instructions. Today that is boxes; Phase 3 adds more tools.
+3. The plugin checks them: real block names, size limit, no dangerous blocks.
+4. From Phase 4, the plugin draws views of the design and the model corrects it, at most 3 rounds.
+5. WorldEdit places it, and `/build undo` removes it.
 
-Models are good at layout and regular shapes, weak at irregular detail. So plugin code generates trees, rocks and terrain, and detailed objects (ships, props) come from `.schem` files.
-
-## References
-
-Put files in `plugins/Builder/references/<name>/` and run `/build --ref <name> ...`. The plugin reads the folder and attaches what it finds:
-
-- **Images** (screenshots): sent to the model for style.
-- **`.schem` files** you own: the plugin sends their views, size and block palette. Small ones can also be placed directly into a build.
-
-References are for style, not for copying. Don't commit other people's images or builds.
-
-## Settings
-
-- `config.yml`: provider, model, size limit, fix rounds.
-- `/builder provider <name>` and `/builder model <name>`: switch in game.
-- Keys and tokens live in a separate file in the server folder.
+Models are good at layout and regular shapes, weak at irregular detail. So plugin code generates trees, rocks and terrain, and detailed objects can come from `.schem` files.
 
 ## Phases
 
-Each phase ends in something that works, is pushed to GitHub, and gets a release tag.
+Each phase ends in something that works and is pushed to GitHub.
 
 | Phase | What gets built | Done when |
 |---|---|---|
-| 0. Setup | Private repo, Java 25, Paper 26.3 test server, Gemini key | An empty plugin loads and the code is on GitHub |
-| 1. First build | `/build` with Gemini and WorldEdit, undo, safety checks | You describe something simple, it appears, and you can undo it |
-| 2. Flat themed arenas | Shapes, patterns, borders, mirroring, basic trees and rocks, placing `.schem` objects, fairness checks | You can fight in a fair desert, ice or library arena |
-| 3. Better quality | Look and fix, reference folders | Fixed builds clearly beat first attempts |
-| 4. All providers | Claude and ChatGPT, provider and model switching | The same prompt works on all three |
-| 5. Release (v1.0) | Save `.schem` with spawn points, follow-up edits, README | A practice plugin can load a generated arena |
-| 6. Harder styles | Buildings and city scenes, then floating islands | Each style gives an arena worth using |
+| 0. Setup | Repo, test server, empty plugin | Done |
+| 1. First build | `/build`, undo, safety checks, debug mode, model switching, chat style | A build appears (done) and `/build undo` removes it (still to test) |
+| 2. Dependable models | Automatic retries when a provider is busy, ChatGPT sign-in | The same `/build` works on Gemini and ChatGPT |
+| 3. Better building tools | Round shapes, lines, slopes, block mixes, mirroring and rotating, generated trees, rocks and terrain, placing your own `.schem` objects | Builds are no longer just boxes |
+| 4. Better quality | Look and fix, reference folders for images and `.schem` files | Fixed builds clearly beat first attempts |
+| 5. Working with builds | Follow-up edits ("make the roof taller"), saving as `.schem`, undo that survives restarts | A build can be changed and reused |
+| 6. Release (v1.0) | Claude, README, setup steps | Someone else could install it |
 
-Phase 3 is the real test of quality. If arenas are still weak there, change the approach before adding more. If Gemini's free limits get in the way, move ChatGPT earlier.
+Phase 4 is the real test of quality. If builds are still weak there, change the approach before adding more. Claude can move earlier once the API credit is claimed, since it only needs a key.
 
-## Open question
+## References (Phase 4)
 
-What the practice plugin needs from an arena (spawn points, corners, file format). Decide by Phase 5.
+Put files in `plugins/Builder/references/<name>/` and run `/build --ref <name> ...`:
+
+- **Images:** sent to the model for style.
+- **`.schem` files** you own: the plugin sends their views, size and block palette.
+
+References are for style, not for copying. Don't commit other people's images or builds.
 
 ## Later, only if wanted
 
