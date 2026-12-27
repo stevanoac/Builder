@@ -49,7 +49,7 @@ Each phase ends in something that works and is pushed to GitHub.
 | 4a. Improve | An [Improve] button and `/build improve <what to change>`: the AI sees pictures of the build and corrects it | Done |
 | 4b. References | Reference pictures and schematics for style | Done |
 | 4c. Object descriptions | The AI looks at each object once and saves a description you can edit | Done |
-| 5. Working with builds (built, waiting for in-game test) | Saving as `.schem`, undo that survives restarts, improving builds from before a restart | A build can be changed and reused |
+| 5. Working with builds | Saving as `.schem`, undo that survives restarts, improving builds from before a restart | Done |
 | 6. Release (v1.0) | Claude, README, setup steps | Someone else could install it |
 
 Phase 4a is the real test of quality. If improved builds are still weak, change the approach before adding more. Claude can move earlier once the API credit is claimed, since it only needs a key.
