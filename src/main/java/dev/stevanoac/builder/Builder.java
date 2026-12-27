@@ -33,10 +33,14 @@ public final class Builder extends JavaPlugin {
         File objectFolder = new File(getDataFolder(), "objects");
         objectFolder.mkdirs();
         ObjectFolder objects = new ObjectFolder(objectFolder);
+        File referenceFolder = new File(getDataFolder(), "references");
+        referenceFolder.mkdirs();
+        ReferenceFolder references = new ReferenceFolder(referenceFolder);
         Set<UUID> debugging = new HashSet<>();
         new Commando(this)
                 .registerAdapter(ModelName.class, new ModelName.Adapter(models::all))
-                .register(new BuildCommand(this, models, designer, objects, debugging),
+                .registerAdapter(ReferenceName.class, new ReferenceName.Adapter(references))
+                .register(new BuildCommand(this, models, designer, objects, references, debugging),
                         new BuilderCommand(this, models, objects, login, chatGpt, debugging));
 
         if (login.signedIn()) {

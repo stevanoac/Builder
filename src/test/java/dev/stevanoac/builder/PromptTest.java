@@ -2,6 +2,7 @@ package dev.stevanoac.builder;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -15,7 +16,11 @@ class PromptTest {
 
     private static String input(String description, String design, String feedback, List<byte[]> pictures) {
         return Prompt.input(new DesignRequest("model", description, 10, 200, Map.of(),
-                new DesignRequest.Revision(design, feedback, pictures)));
+                new DesignRequest.Revision(design, feedback, pictures), List.of()));
+    }
+
+    private static DesignRequest.Reference reference(String about, int pictures) {
+        return new DesignRequest.Reference(about, Collections.nCopies(pictures, new byte[] {1}));
     }
 
     @Test
@@ -37,7 +42,7 @@ class PromptTest {
     @Test
     void withoutFeedbackTheModelLooksForMistakes() {
         String input = input("a hut", "{}", "", PICTURES);
-        assertTrue(input.contains("Compare the pictures with the request"), input);
+        assertTrue(input.contains("Compare the pictures of the current design with the request"), input);
         assertFalse(input.contains("The user asks"), input);
         assertTrue(input.contains("complete corrected design"), input);
     }
@@ -48,6 +53,28 @@ class PromptTest {
             String input = input("a hut", "{}", feedback, List.of());
             assertFalse(input.toLowerCase().contains("picture"), input);
         }
+    }
+
+    @Test
+    void referencesFollowTheDescriptionWithTheirPictureNumbers() {
+        String input = Prompt.input(new DesignRequest("model", "a hut", 10, 200, Map.of(), null,
+                List.of(reference("a photo", 1), reference("a schematic 100% %s", 2))));
+        assertTrue(input.startsWith("a hut\n\nStyle references"), input);
+        assertTrue(input.contains("Reference 1 (picture 1): a photo\n"), input);
+        assertTrue(input.contains("Reference 2 (pictures 2 and 3): a schematic 100% %s\n"), input);
+        assertTrue(input.contains("style only"), input);
+        assertFalse(input.contains("current design"), input);
+    }
+
+    @Test
+    void aRevisionNumbersReferencesAfterItsOwnPictures() {
+        String input = Prompt.input(new DesignRequest("model", "a hut", 10, 200, Map.of(),
+                new DesignRequest.Revision("{}", "", Collections.nCopies(4, new byte[] {1})),
+                List.of(reference("a schematic", 2))));
+        int section = input.indexOf("Style references");
+        assertTrue(input.indexOf("north up") < section && section < input.indexOf("What to do:"), input);
+        assertTrue(input.contains("Reference 1 (pictures 5 and 6): a schematic\n"), input);
+        assertTrue(input.contains("bring it closer"), input);
     }
 
     @Test

@@ -55,6 +55,7 @@ final class Chat {
                 .append(Component.text("Builder", ACCENT, TextDecoration.BOLD))
                 .append(Component.text("  " + currentModel, NamedTextColor.GRAY)));
         command(to, "/build <description>", "Design and place a build", ClickEvent.suggestCommand("/build "));
+        command(to, "/build --ref <folder> <description>", "Follow the style of your references", ClickEvent.suggestCommand("/build --ref "));
         command(to, "/build improve <what to change>", "Fix or change your last build", ClickEvent.suggestCommand("/build improve "));
         command(to, "/build undo", "Remove your last build", ClickEvent.runCommand("/build undo"));
         command(to, "/builder model <name>", "Switch model", ClickEvent.suggestCommand("/builder model "));

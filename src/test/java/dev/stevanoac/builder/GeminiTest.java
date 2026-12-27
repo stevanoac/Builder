@@ -159,21 +159,26 @@ class GeminiTest {
         byte[] one = {(byte) 0x89, 'P', 'N', 'G', 0};
         byte[] two = {-1, -2};
         DesignRequest revised = new DesignRequest("model", "a hut", 10, 200, Map.of(),
-                new DesignRequest.Revision("{}", "", List.of(one, two)));
-        gemini.design(revised, log::add);
+                new DesignRequest.Revision("{}", "", List.of(one, two)), List.of());
+        DesignRequest styled = new DesignRequest("model", "a hut", 10, 200, Map.of(), null,
+                List.of(new DesignRequest.Reference("a", List.of(one)), new DesignRequest.Reference("b", List.of(two))));
 
-        JsonArray input = JsonParser.parseString(requestBody).getAsJsonObject().getAsJsonArray("input");
-        assertEquals(3, input.size());
-        JsonObject text = input.get(0).getAsJsonObject();
-        assertEquals(Set.of("type", "text"), text.keySet());
-        assertEquals("text", text.get("type").getAsString());
-        assertEquals(Prompt.input(revised), text.get("text").getAsString());
-        for (int i = 0; i < 2; i++) {
-            JsonObject image = input.get(i + 1).getAsJsonObject();
-            assertEquals(Set.of("type", "data", "mime_type"), image.keySet());
-            assertEquals("image", image.get("type").getAsString());
-            assertEquals("image/png", image.get("mime_type").getAsString());
-            assertArrayEquals(i == 0 ? one : two, Base64.getDecoder().decode(image.get("data").getAsString()));
+        for (DesignRequest request : List.of(revised, styled)) {
+            gemini.design(request, log::add);
+
+            JsonArray input = JsonParser.parseString(requestBody).getAsJsonObject().getAsJsonArray("input");
+            assertEquals(3, input.size());
+            JsonObject text = input.get(0).getAsJsonObject();
+            assertEquals(Set.of("type", "text"), text.keySet());
+            assertEquals("text", text.get("type").getAsString());
+            assertEquals(Prompt.input(request), text.get("text").getAsString());
+            for (int i = 0; i < 2; i++) {
+                JsonObject image = input.get(i + 1).getAsJsonObject();
+                assertEquals(Set.of("type", "data", "mime_type"), image.keySet());
+                assertEquals("image", image.get("type").getAsString());
+                assertEquals("image/png", image.get("mime_type").getAsString());
+                assertArrayEquals(i == 0 ? one : two, Base64.getDecoder().decode(image.get("data").getAsString()));
+            }
         }
     }
 

@@ -25,6 +25,7 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IntSummaryStatistics;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -32,8 +33,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.BiConsumer;
 import java.util.logging.Level;
+import java.util.stream.Collectors;
 
-/** /build &lt;description&gt;, improve, undo and retry. Everything here runs on the main thread; only the web request doesn't. */
+/** /build &lt;description&gt;, --ref, improve, undo and retry. Everything here runs on the main thread; only the web request doesn't. */
 @Command(name = "build", permission = "builder.build", description = "Design and place a build with AI")
 final class BuildCommand {
 
@@ -45,21 +47,27 @@ final class BuildCommand {
     private final Models models;
     private final Designer designer;
     private final ObjectFolder objects;
+    private final ReferenceFolder references;
     private final Set<UUID> debugging;
     private final Set<UUID> waiting = new HashSet<>();
     private final Map<UUID, BiConsumer<Player, String>> lastRequest = new HashMap<>();
     private final Map<UUID, Deque<Placed>> history = new HashMap<>();
 
+    /** What the player asked for. {@code reference} is a folder name, or null. */
+    private record Idea(String description, String reference) {}
+
     private record Design(String json, Blueprint blueprint) {}
 
     /** A build in the world. {@code improves} means it took the place of the one before it in the history. */
-    private record Placed(EditSession session, boolean improves, String description, Design design, BlockVector3 offset) {}
+    private record Placed(EditSession session, boolean improves, Idea idea, Design design, BlockVector3 offset) {}
 
-    BuildCommand(JavaPlugin plugin, Models models, Designer designer, ObjectFolder objects, Set<UUID> debugging) {
+    BuildCommand(JavaPlugin plugin, Models models, Designer designer, ObjectFolder objects, ReferenceFolder references,
+                 Set<UUID> debugging) {
         this.plugin = plugin;
         this.models = models;
         this.designer = designer;
         this.objects = objects;
+        this.references = references;
         this.debugging = debugging;
     }
 
@@ -79,7 +87,20 @@ final class BuildCommand {
             help(player);
             return;
         }
-        design(player, models.current(), String.join(" ", description), null, "");
+        if (List.of(description).contains("--ref")) {
+            Chat.info(player, "Put --ref first: /build --ref <folder> <description>");
+            return;
+        }
+        design(player, models.current(), new Idea(String.join(" ", description), null), null, "");
+    }
+
+    @Command(name = "--ref", description = "Build in the style of your references")
+    public void buildLike(Player player, ReferenceName reference, String[] description) {
+        if (description.length == 0) {
+            Chat.info(player, "Say what to build too: /build --ref " + reference.folder() + " <description>");
+            return;
+        }
+        design(player, models.current(), new Idea(String.join(" ", description), reference.folder()), null, "");
     }
 
     @Command(name = "improve", description = "Fix or change your last build")
@@ -89,7 +110,7 @@ final class BuildCommand {
             Chat.info(player, "Nothing to improve yet. Builds from before a restart can't be improved.");
             return;
         }
-        design(player, models.current(), build.description, build, String.join(" ", changes));
+        design(player, models.current(), build.idea, build, String.join(" ", changes));
     }
 
     private Placed last(UUID id) {
@@ -108,7 +129,7 @@ final class BuildCommand {
     }
 
     /** Designs something new, or a better version of {@code target} if that isn't null. */
-    private void design(Player player, String model, String description, Placed target, String feedback) {
+    private void design(Player player, String model, Idea idea, Placed target, String feedback) {
         UUID id = player.getUniqueId();
         if (waiting.contains(id)) {
             Chat.info(player, "Still working on your last build.");
@@ -130,16 +151,19 @@ final class BuildCommand {
         Location origin = player.getLocation();
         BlockFace facing = player.getFacing();
         waiting.add(id);
-        lastRequest.put(id, (who, other) -> design(who, other, description, target, feedback));
-        Chat.info(player, (target == null ? "Designing with " : "Improving \"" + target.design.blueprint.name() + "\" with ") + model + (Models.isChatGpt(model) ? ", using your ChatGPT plan" : "")
-                + ". This can take a few minutes.");
-        report(id, player.getName() + " asked " + model + (target == null ? " for: " + description
-                : " to improve \"" + target.design.blueprint.name() + "\": " + (feedback.isEmpty() ? "find mistakes" : feedback)));
+        lastRequest.put(id, (who, other) -> design(who, other, idea, target, feedback));
+        Chat.info(player, (target == null ? "Designing with " : "Improving \"" + target.design.blueprint.name() + "\" with ")
+                + model + (Models.isChatGpt(model) ? ", using your ChatGPT plan" : "")
+                + (idea.reference == null ? "" : ", in the style of \"" + idea.reference + "\"") + ". This can take a few minutes.");
+        report(id, player.getName() + " asked " + model + (target == null ? " for: " + idea.description
+                : " to improve \"" + target.design.blueprint.name() + "\": " + (feedback.isEmpty() ? "find mistakes" : feedback))
+                + (idea.reference == null ? "" : ", with references from " + idea.reference));
 
         CompletableFuture
                 .supplyAsync(() -> objects.load(maxSize, line -> report(id, line)), Thread::startVirtualThread)
                 .thenCompose(saved -> designer.design(models.provider(model),
-                                new DesignRequest(model, description, maxSize, maxBlocks, saved, revision(target, feedback)),
+                                new DesignRequest(model, idea.description, maxSize, maxBlocks, saved,
+                                        revision(target, feedback), references(id, idea.reference)),
                                 line -> report(id, line), line -> announce(id, line))
                         // Still on the background thread: working out the shapes of a big design would freeze the server.
                         .thenApply(answer -> {
@@ -150,7 +174,21 @@ final class BuildCommand {
                             }
                         }))
                 .whenComplete((design, error) -> onMainThread(() ->
-                        finish(id, model, description, target, feedback, origin, facing, design, error)));
+                        finish(id, model, idea, target, feedback, origin, facing, design, error)));
+    }
+
+    private List<DesignRequest.Reference> references(UUID id, String folder) {
+        if (folder == null) {
+            return List.of();
+        }
+        try {
+            List<DesignRequest.Reference> loaded = references.load(folder, BuildCommand::colour, line -> announce(id, line));
+            report(id, "Using " + loaded.size() + " references: "
+                    + loaded.stream().map(DesignRequest.Reference::about).collect(Collectors.joining("; ")));
+            return loaded;
+        } catch (BuildException e) {
+            throw new CompletionException(e);
+        }
     }
 
     private static DesignRequest.Revision revision(Placed target, String feedback) {
@@ -158,7 +196,7 @@ final class BuildCommand {
                 Picture.views(target.design.blueprint.voxels(), BuildCommand::colour));
     }
 
-    private void finish(UUID id, String model, String description, Placed target, String feedback, Location origin,
+    private void finish(UUID id, String model, Idea idea, Placed target, String feedback, Location origin,
                         BlockFace facing, Design design, Throwable error) {
         waiting.remove(id);
         Player player = Bukkit.getPlayer(id);
@@ -194,10 +232,11 @@ final class BuildCommand {
             long started = System.nanoTime();
             if (target == null) {
                 World world = BukkitAdapter.adapt(origin.getWorld());
-                place(id, world, false, description, design, inFrontOf(origin, facing, blueprint));
+                place(id, world, false, idea, design, inFrontOf(origin, facing, blueprint));
             } else {
                 // Later improvements must know about this change, or they might take it back.
-                String wanted = feedback.isEmpty() ? description : description + "\nLater change: " + feedback;
+                Idea wanted = feedback.isEmpty() ? idea
+                        : new Idea(idea.description + "\nLater change: " + feedback, idea.reference);
                 place(id, target.session.getWorld(), true, wanted, design, target.offset);
             }
             report(id, "Placed \"" + blueprint.name() + "\": " + blueprint.parts() + " parts, "
@@ -273,7 +312,7 @@ final class BuildCommand {
         return BlockVector3.at(startX - minX, origin.getBlockY() - minY, startZ - minZ);
     }
 
-    private void place(UUID id, World world, boolean improves, String description, Design design, BlockVector3 offset)
+    private void place(UUID id, World world, boolean improves, Idea idea, Design design, BlockVector3 offset)
             throws BuildException, WorldEditException {
         Blueprint blueprint = design.blueprint;
         IntSummaryStatistics heights = blueprint.voxels().stream().mapToInt(Blueprint.Voxel::y).summaryStatistics();
@@ -290,7 +329,7 @@ final class BuildCommand {
         }
         EditSession session = WorldEdit.getInstance().newEditSession(world);
         // Recorded before placing, so a build that fails halfway can still be undone.
-        builds.push(new Placed(session, improves, description, design, offset));
+        builds.push(new Placed(session, improves, idea, design, offset));
         if (builds.size() > UNDO_LIMIT) {
             builds.removeLast();
         }

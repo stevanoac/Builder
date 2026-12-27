@@ -10,6 +10,7 @@ import java.net.URI;
 import java.net.http.HttpRequest;
 import java.util.Base64;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -110,7 +111,8 @@ final class Gemini implements Provider {
 
     private static JsonElement input(DesignRequest request) {
         JsonPrimitive text = new JsonPrimitive(Prompt.input(request));
-        if (request.revision() == null || request.revision().pictures().isEmpty()) {
+        List<byte[]> pictures = request.pictures();
+        if (pictures.isEmpty()) {
             return text;
         }
         JsonObject first = new JsonObject();
@@ -118,7 +120,7 @@ final class Gemini implements Provider {
         first.add("text", text);
         JsonArray input = new JsonArray();
         input.add(first);
-        for (byte[] picture : request.revision().pictures()) {
+        for (byte[] picture : pictures) {
             JsonObject image = new JsonObject();
             image.addProperty("type", "image");
             image.addProperty("data", Base64.getEncoder().encodeToString(picture));

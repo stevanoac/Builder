@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -55,7 +56,7 @@ final class ObjectFolder {
         return objects;
     }
 
-    private static SavedObject read(File file, int maxSize) throws IOException {
+    static SavedObject read(File file, int maxSize) throws IOException {
         if (file.length() > MAX_BYTES) {
             throw new IOException("the file is larger than " + MAX_BYTES / 1_000_000 + " MB");
         }
@@ -73,11 +74,13 @@ final class ObjectFolder {
             throw new IOException("it's bigger than " + maxSize + " blocks across");
         }
         List<SavedObject.Cell> cells = new ArrayList<>();
+        // A large schematic would otherwise make a new string for every block.
+        Map<BlockState, String> names = new HashMap<>();
         for (BlockVector3 point : clipboard.getRegion()) {
             BlockState state = clipboard.getBlock(point);
             if (!state.getBlockType().getMaterial().isAir()) {
                 BlockVector3 at = point.subtract(min);
-                cells.add(new SavedObject.Cell(at.x(), at.y(), at.z(), state.getAsString()));
+                cells.add(new SavedObject.Cell(at.x(), at.y(), at.z(), names.computeIfAbsent(state, BlockState::getAsString)));
             }
         }
         if (cells.isEmpty()) {
