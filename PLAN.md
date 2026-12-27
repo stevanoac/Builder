@@ -43,7 +43,7 @@ Each phase ends in something that works and is pushed to GitHub.
 |---|---|---|
 | 0. Setup | Repo, test server, empty plugin | Done |
 | 1. First build | `/build`, undo, safety checks, debug mode, model switching, chat style | A build appears (done) and `/build undo` removes it (still to test) |
-| 2. Dependable models | Automatic retries when a provider is busy, ChatGPT sign-in | The same `/build` works on Gemini and ChatGPT |
+| 2. Dependable models (built, waiting for in-game test) | Automatic retries when a provider is busy, a button to try another model, ChatGPT sign-in | The same `/build` works on Gemini and ChatGPT |
 | 3. Better building tools | Round shapes, lines, slopes, block mixes, mirroring and rotating, generated trees, rocks and terrain, placing your own `.schem` objects | Builds are no longer just boxes |
 | 4. Better quality | Look and fix, reference folders for images and `.schem` files | Fixed builds clearly beat first attempts |
 | 5. Working with builds | Follow-up edits ("make the roof taller"), saving as `.schem`, undo that survives restarts | A build can be changed and reused |

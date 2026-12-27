@@ -14,7 +14,9 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -31,11 +33,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class GeminiTest {
 
     private static final String COMPLETED = completed("completed");
+    private static final DesignRequest REQUEST = new DesignRequest("model", "a hut", 10, 200);
 
     private final List<String> log = new CopyOnWriteArrayList<>();
     private final List<AutoCloseable> open = new ArrayList<>();
     private final CountDownLatch release = new CountDownLatch(1);
     private final CountDownLatch stalled = new CountDownLatch(1);
+    private final Map<Gemini, ModelStream> streams = new HashMap<>();
+    private final Designer designer = new Designer(new Duration[0]);
     private volatile String requestBody;
 
     @AfterEach
@@ -82,23 +87,39 @@ class GeminiTest {
             }
         });
         server.start();
-        Gemini gemini = new Gemini(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/"), idle, total);
-        open.add(gemini::close);
+        ModelStream modelStream = new ModelStream(idle, total);
+        Gemini gemini = new Gemini(modelStream, () -> "secret-key",
+                URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/"));
+        streams.put(gemini, modelStream);
+        open.add(designer::close);
+        open.add(modelStream::close);
         open.add(() -> server.stop(0));
         return gemini;
     }
 
-    private static CompletableFuture<String> design(Gemini gemini, List<String> log) {
-        return gemini.design("secret-key", "model", "a hut", 10, 200, log::add);
+    private CompletableFuture<String> design(Gemini gemini, List<String> log) {
+        return designer.design(gemini, REQUEST, log::add, log::add);
+    }
+
+    private static BuildException exception(CompletableFuture<String> design) {
+        ExecutionException e = assertThrows(ExecutionException.class, () -> design.get(5, TimeUnit.SECONDS));
+        return assertInstanceOf(BuildException.class, e.getCause());
     }
 
     private static String failure(CompletableFuture<String> design) {
-        ExecutionException e = assertThrows(ExecutionException.class, () -> design.get(5, TimeUnit.SECONDS));
-        return assertInstanceOf(BuildException.class, e.getCause()).getMessage();
+        return exception(design).getMessage();
+    }
+
+    private static boolean retry(BuildException e) {
+        return assertInstanceOf(UnavailableException.class, e).retry;
+    }
+
+    private BuildException thrown(int status, String reply) throws IOException {
+        return exception(design(gemini(status, reply, false, Duration.ofSeconds(5), Duration.ofSeconds(5)), log));
     }
 
     private String error(int status, String reply) throws IOException {
-        return failure(design(gemini(status, reply, false, Duration.ofSeconds(5), Duration.ofSeconds(5)), log));
+        return thrown(status, reply).getMessage();
     }
 
     @Test
@@ -119,6 +140,7 @@ class GeminiTest {
 
         JsonObject sent = JsonParser.parseString(requestBody).getAsJsonObject();
         assertTrue(sent.get("stream").getAsBoolean());
+        assertTrue(!requestBody.contains("additionalProperties"));
         assertTrue(log.contains("Thinking: Planning walls"), log.toString());
         assertTrue(log.getLast().contains("3 thinking"), log.toString());
         assertTrue(log.stream().noneMatch(line -> line.contains("secret-key")));
@@ -131,6 +153,24 @@ class GeminiTest {
         assertTrue(error(404, "{\"error\":{\"message\":\"gone\"}}").contains("gone"));
         assertTrue(error(429, "").contains("limit"));
         assertTrue(error(502, "<html>").contains("overloaded"));
+        assertTrue(retry(thrown(503, "")));
+        assertTrue(!retry(thrown(429, "")));
+    }
+
+    @Test
+    void asksForAMissingKey() {
+        Gemini gemini = new Gemini(new ModelStream(Duration.ofSeconds(5), Duration.ofSeconds(5)), () -> "");
+        BuildException e = assertThrows(BuildException.class, () -> gemini.design(REQUEST, log::add));
+        assertTrue(e.getMessage().contains("keys.yml"));
+    }
+
+    @Test
+    void anUnreachableServerCanBeRetried() {
+        Gemini gemini = new Gemini(new ModelStream(Duration.ofSeconds(5), Duration.ofSeconds(5)), () -> "secret-key",
+                URI.create("http://127.0.0.1:1/"));
+        BuildException e = assertThrows(BuildException.class, () -> gemini.design(REQUEST, log::add));
+        assertTrue(e.getMessage().startsWith("Couldn't reach Gemini: "), e.getMessage());
+        assertTrue(retry(e));
     }
 
     @Test
@@ -144,12 +184,15 @@ class GeminiTest {
         assertTrue(error(200, events(completed("failed"))).contains("failed"));
         assertTrue(error(200, events(COMPLETED)).contains("didn't produce"));
         assertTrue(error(200, events(text(0, "{"))).contains("closed before"));
+        assertTrue(retry(thrown(200, events(text(0, "{")))));
     }
 
     @Test
     void givesUpWhenTheStreamGoesQuiet() throws IOException {
         Gemini gemini = gemini(200, events(text(0, "{")), true, Duration.ofMillis(300), Duration.ofSeconds(30));
-        assertTrue(failure(design(gemini, log)).contains("nothing arrived"));
+        BuildException e = exception(design(gemini, log));
+        assertTrue(e.getMessage().contains("nothing arrived"));
+        assertTrue(!retry(e));
     }
 
     @Test
@@ -163,7 +206,7 @@ class GeminiTest {
         Gemini gemini = gemini(200, events(text(0, "{")), true, Duration.ofSeconds(30), Duration.ofSeconds(30));
         CompletableFuture<String> design = design(gemini, log);
         assertTrue(stalled.await(5, TimeUnit.SECONDS));
-        gemini.close();
+        streams.get(gemini).close();
         failure(design);
     }
 }

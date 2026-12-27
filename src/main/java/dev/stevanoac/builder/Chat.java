@@ -7,6 +7,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 
+import java.net.URI;
 import java.util.List;
 
 /** All chat output. Dynamic text only ever goes into Component.text, so it is never parsed as markup. */
@@ -51,6 +52,7 @@ final class Chat {
         command(to, "/build undo", "Remove your last build", ClickEvent.runCommand("/build undo"));
         command(to, "/builder model <name>", "Switch model", ClickEvent.suggestCommand("/builder model "));
         command(to, "/builder models", "List models", ClickEvent.runCommand("/builder models"));
+        command(to, "/builder login", "Use your ChatGPT plan", ClickEvent.runCommand("/builder login"));
         command(to, "/builder debug", "Toggle build progress messages", ClickEvent.runCommand("/builder debug"));
         String example = "/build a small stone watchtower";
         to.sendMessage(Component.text()
@@ -77,6 +79,34 @@ final class Chat {
                     .hoverEvent(Component.text("Use this model")));
         }
         to.sendMessage(Component.empty());
+    }
+
+    /** Buttons that send the same request to a different model, without changing the default one. */
+    static void offerModels(Audience to, List<String> models) {
+        if (models.isEmpty()) {
+            return;
+        }
+        to.sendMessage(Component.text("Try the same build with:", NamedTextColor.GRAY));
+        for (String model : models) {
+            to.sendMessage(Component.text("[" + model + "]", ACCENT)
+                    .clickEvent(ClickEvent.runCommand("/build retry " + model))
+                    .hoverEvent(Component.text("Build it with this model")));
+        }
+    }
+
+    static void login(Audience to, URI url) {
+        to.sendMessage(Component.text()
+                .append(Component.text("● ", ACCENT))
+                .append(Component.text("[Continue with ChatGPT]", ACCENT)
+                        .clickEvent(ClickEvent.openUrl(url.toString()))
+                        .hoverEvent(Component.text("Opens OpenAI's sign-in page in your browser"))));
+        to.sendMessage(Component.text("Open it on the PC that runs this server, within 5 minutes.", NamedTextColor.GRAY));
+    }
+
+    static void manageUsage(Audience to) {
+        to.sendMessage(Component.text("[Manage usage]", ACCENT)
+                .clickEvent(ClickEvent.openUrl("https://chatgpt.com/settings/usage"))
+                .hoverEvent(Component.text("Opens your ChatGPT usage page")));
     }
 
     private static void line(Audience to, String symbol, TextColor symbolColor, String message, TextColor color) {

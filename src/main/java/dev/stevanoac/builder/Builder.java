@@ -1,34 +1,60 @@
 package dev.stevanoac.builder;
 
 import dev.stevanoac.commando.Commando;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
+import java.io.IOException;
+import java.time.Duration;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 
 public final class Builder extends JavaPlugin {
 
-    private final Gemini gemini = new Gemini();
+    private final ModelStream stream = new ModelStream(Duration.ofMinutes(2), Duration.ofMinutes(10));
+    private final Designer designer = new Designer();
+    private ChatGptLogin login;
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
-        if (!new File(getDataFolder(), "keys.yml").exists()) {
+        File keys = new File(getDataFolder(), "keys.yml");
+        if (!keys.exists()) {
             saveResource("keys.yml", false);
         }
+
+        login = new ChatGptLogin(getDataFolder().toPath().resolve("chatgpt.json"));
+        ChatGpt chatGpt = new ChatGpt(stream, login);
+        // Read for every build, so a new key works without a restart.
+        Gemini gemini = new Gemini(stream, () -> YamlConfiguration.loadConfiguration(keys).getString("google", "").trim());
+        Models models = new Models(this, gemini, chatGpt);
         Set<UUID> debugging = new HashSet<>();
         new Commando(this)
-                .registerAdapter(ModelName.class, new ModelName.Adapter(() -> {
-                    reloadConfig();
-                    return getConfig().getStringList("models");
-                }))
-                .register(new BuildCommand(this, gemini, debugging), new BuilderCommand(this, debugging));
+                .registerAdapter(ModelName.class, new ModelName.Adapter(models::all))
+                .register(new BuildCommand(this, models, designer, debugging),
+                        new BuilderCommand(this, models, login, chatGpt, debugging));
+
+        if (login.signedIn()) {
+            Thread.startVirtualThread(() -> {
+                try {
+                    getLogger().info("ChatGPT models: " + String.join(", ", chatGpt.fetchModels()));
+                } catch (BuildException | IOException e) {
+                    getLogger().warning("Couldn't load ChatGPT's models: " + e.getMessage());
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+        }
     }
 
     @Override
     public void onDisable() {
-        gemini.close();
+        designer.close();
+        stream.close();
+        if (login != null) {
+            login.close();
+        }
     }
 }

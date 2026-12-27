@@ -14,11 +14,9 @@ import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.block.BlockFace;
 import org.bukkit.command.CommandSender;
-import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
-import java.io.File;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
@@ -38,14 +36,17 @@ final class BuildCommand {
     private static final int UNDO_LIMIT = 10;
 
     private final JavaPlugin plugin;
-    private final Gemini gemini;
+    private final Models models;
+    private final Designer designer;
     private final Set<UUID> debugging;
     private final Set<UUID> waiting = new HashSet<>();
+    private final Map<UUID, String> lastRequest = new HashMap<>();
     private final Map<UUID, Deque<EditSession>> history = new HashMap<>();
 
-    BuildCommand(JavaPlugin plugin, Gemini gemini, Set<UUID> debugging) {
+    BuildCommand(JavaPlugin plugin, Models models, Designer designer, Set<UUID> debugging) {
         this.plugin = plugin;
-        this.gemini = gemini;
+        this.models = models;
+        this.designer = designer;
         this.debugging = debugging;
     }
 
@@ -56,8 +57,7 @@ final class BuildCommand {
             Chat.error(sender, "You don't have permission to do that.");
             return;
         }
-        plugin.reloadConfig();
-        Chat.help(sender, plugin.getConfig().getString("model", "gemini-3.8-flash"));
+        Chat.help(sender, models.current());
     }
 
     @Default
@@ -66,36 +66,49 @@ final class BuildCommand {
             help(player);
             return;
         }
+        design(player, models.current(), String.join(" ", description));
+    }
+
+    @Command(name = "retry", description = "Try your last build again with another model")
+    public void retry(Player player, ModelName model) {
+        String request = lastRequest.get(player.getUniqueId());
+        if (request == null) {
+            Chat.info(player, "Nothing to retry yet.");
+            return;
+        }
+        design(player, model.id(), request);
+    }
+
+    private void design(Player player, String model, String request) {
         UUID id = player.getUniqueId();
         if (waiting.contains(id)) {
             Chat.info(player, "Still working on your last build.");
             return;
         }
 
-        // Both files are read every time, so edits work without a restart.
-        plugin.reloadConfig();
-        String model = plugin.getConfig().getString("model", "gemini-3.8-flash");
-        int maxSize = Math.clamp(plugin.getConfig().getInt("max-size", 64), 1, 256);
-        long maxBlocks = Math.max(1, plugin.getConfig().getLong("max-blocks", 100_000));
-        String key = YamlConfiguration.loadConfiguration(new File(plugin.getDataFolder(), "keys.yml"))
-                .getString("google", "").trim();
-        if (key.isEmpty()) {
-            Chat.error(player, "Add your Gemini API key to plugins/Builder/keys.yml first.");
+        if (Models.isChatGpt(model) && !player.hasPermission("builder.admin")) {
+            Chat.error(player, "Only admins can build with ChatGPT, because it uses the owner's plan.");
             return;
         }
 
-        String request = String.join(" ", description);
+        plugin.reloadConfig();
+        int maxSize = Math.clamp(plugin.getConfig().getInt("max-size", 64), 1, 256);
+        long maxBlocks = Math.max(1, plugin.getConfig().getLong("max-blocks", 100_000));
         Location origin = player.getLocation();
         BlockFace facing = player.getFacing();
         waiting.add(id);
-        Chat.info(player, "Designing with " + model + ". This can take a few minutes.");
+        lastRequest.put(id, request);
+        Chat.info(player, "Designing with " + model + (Models.isChatGpt(model) ? ", using your ChatGPT plan" : "")
+                + ". This can take a few minutes.");
         report(id, player.getName() + " asked " + model + " for: " + request);
 
-        gemini.design(key, model, request, maxSize, maxBlocks, line -> report(id, line)).whenComplete((answer, error) ->
-                onMainThread(() -> finish(id, origin, facing, maxSize, maxBlocks, answer, error)));
+        designer.design(models.provider(model), new DesignRequest(model, request, maxSize, maxBlocks),
+                        line -> report(id, line), line -> announce(id, line))
+                .whenComplete((answer, error) ->
+                        onMainThread(() -> finish(id, model, origin, facing, maxSize, maxBlocks, answer, error)));
     }
 
-    private void finish(UUID id, Location origin, BlockFace facing, int maxSize, long maxBlocks,
+    private void finish(UUID id, String model, Location origin, BlockFace facing, int maxSize, long maxBlocks,
                         String answer, Throwable error) {
         waiting.remove(id);
         Player player = Bukkit.getPlayer(id);
@@ -103,6 +116,15 @@ final class BuildCommand {
             Throwable cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
             if (cause instanceof BuildException) {
                 fail(player, cause.getMessage());
+                if (cause instanceof UnavailableException && player != null) {
+                    if (Models.isChatGpt(model)) {
+                        Chat.manageUsage(player);
+                    }
+                    Chat.offerModels(player, models.all().stream()
+                            .filter(other -> !other.equalsIgnoreCase(model))
+                            .filter(other -> !Models.isChatGpt(other) || player.hasPermission("builder.admin"))
+                            .toList());
+                }
             } else {
                 plugin.getLogger().log(Level.SEVERE, "Unexpected error while designing", cause);
                 fail(player, "Something broke in the plugin: " + cause + ". Details are in the console.");
@@ -142,6 +164,17 @@ final class BuildCommand {
             Player player = Bukkit.getPlayer(id);
             if (player != null && debugging.contains(id)) {
                 Chat.debug(player, line);
+            }
+        });
+    }
+
+    /** Like {@link #report}, but the player always sees it. */
+    private void announce(UUID id, String line) {
+        plugin.getLogger().info(line);
+        onMainThread(() -> {
+            Player player = Bukkit.getPlayer(id);
+            if (player != null) {
+                Chat.info(player, line);
             }
         });
     }

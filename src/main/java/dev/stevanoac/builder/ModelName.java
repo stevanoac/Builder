@@ -6,7 +6,7 @@ import org.bukkit.command.CommandSender;
 import java.util.List;
 import java.util.function.Supplier;
 
-/** A model listed in config.yml. */
+/** A model from config.yml or the signed-in ChatGPT account. */
 record ModelName(String id) {
 
     record Adapter(Supplier<List<String>> models) implements ArgumentAdapter<ModelName> {

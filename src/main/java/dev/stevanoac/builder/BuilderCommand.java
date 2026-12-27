@@ -3,28 +3,37 @@ package dev.stevanoac.builder;
 import dev.stevanoac.commando.annotation.Command;
 import dev.stevanoac.commando.annotation.Default;
 import dev.stevanoac.commando.annotation.Help;
+import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.io.IOException;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletionException;
+import java.util.logging.Level;
 
 @Command(name = "builder", permission = "builder.admin", console = true, description = "Builder settings")
 final class BuilderCommand {
 
     private final JavaPlugin plugin;
+    private final Models models;
+    private final ChatGptLogin login;
+    private final ChatGpt chatGpt;
     private final Set<UUID> debugging;
 
-    BuilderCommand(JavaPlugin plugin, Set<UUID> debugging) {
+    BuilderCommand(JavaPlugin plugin, Models models, ChatGptLogin login, ChatGpt chatGpt, Set<UUID> debugging) {
         this.plugin = plugin;
+        this.models = models;
+        this.login = login;
+        this.chatGpt = chatGpt;
         this.debugging = debugging;
     }
 
     @Default(console = true)
     public void menu(CommandSender sender) {
-        plugin.reloadConfig();
-        Chat.help(sender, currentModel());
+        Chat.help(sender, models.current());
     }
 
     @Help(command = "builder")
@@ -48,8 +57,72 @@ final class BuilderCommand {
 
     @Command(name = "models", description = "List models")
     public void models(CommandSender sender) {
-        plugin.reloadConfig();
-        Chat.models(sender, plugin.getConfig().getStringList("models"), currentModel());
+        // Fetched again each time, because the account's models can change.
+        inBackground(() -> {
+            String problem = null;
+            try {
+                chatGpt.fetchModels();
+            } catch (BuildException | IOException e) {
+                problem = "Couldn't load ChatGPT's models: " + e.getMessage();
+                plugin.getLogger().warning(problem);
+            }
+            String error = problem;
+            onMainThread(() -> {
+                Chat.models(sender, models.all(), models.current());
+                if (error != null) {
+                    Chat.error(sender, error);
+                } else if (login.signedIn()) {
+                    Chat.manageUsage(sender);
+                }
+            });
+        });
+    }
+
+    @Command(name = "login", description = "Use your ChatGPT plan")
+    public void login(Player player) {
+        ChatGptLogin.Attempt attempt;
+        try {
+            attempt = login.start();
+        } catch (IOException e) {
+            plugin.getLogger().log(Level.WARNING, "Couldn't start the ChatGPT sign-in", e);
+            Chat.error(player, "Couldn't start the sign-in: " + e.getMessage());
+            return;
+        }
+        Chat.login(player, attempt.url());
+        attempt.result().whenComplete((email, error) -> onMainThread(() -> {
+            if (error != null) {
+                Throwable cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
+                plugin.getLogger().warning("ChatGPT sign-in failed: " + cause.getMessage());
+                Chat.error(player, cause.getMessage());
+                return;
+            }
+            plugin.getLogger().info(player.getName() + " signed in to ChatGPT");
+            Chat.success(player, "Signed in as " + email + ". You're using your ChatGPT plan, so pick a model:");
+            models(player);
+        }));
+    }
+
+    @Command(name = "logout", description = "Sign out of ChatGPT")
+    public void logout(CommandSender sender) {
+        inBackground(() -> {
+            String problem = null;
+            try {
+                if (!login.signOut()) {
+                    problem = "OpenAI didn't confirm it";
+                }
+            } catch (IOException e) {
+                problem = e.getMessage();
+            }
+            String error = problem;
+            onMainThread(() -> {
+                if (error == null) {
+                    Chat.success(sender, "Signed out of ChatGPT.");
+                } else {
+                    Chat.error(sender, "Signed out here, but not confirmed by OpenAI (" + error
+                            + "). You can also disconnect Builder in ChatGPT's settings.");
+                }
+            });
+        });
     }
 
     @Command(name = "debug", description = "Toggle build progress messages")
@@ -63,7 +136,23 @@ final class BuilderCommand {
         }
     }
 
-    private String currentModel() {
-        return plugin.getConfig().getString("model", "gemini-3.8-flash");
+    private interface Task {
+        void run() throws InterruptedException;
+    }
+
+    private static void inBackground(Task task) {
+        Thread.startVirtualThread(() -> {
+            try {
+                task.run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+    }
+
+    private void onMainThread(Runnable task) {
+        if (plugin.isEnabled()) {
+            Bukkit.getScheduler().runTask(plugin, task);
+        }
     }
 }
