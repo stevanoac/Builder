@@ -66,6 +66,9 @@ Each phase ends in something that works and is pushed to GitHub.
 | 4b. References | Reference pictures and schematics for style | Done |
 | 4c. Object descriptions | The AI looks at each object once and saves a description you can edit | Done |
 | 5. Working with builds | Saving as `.schem`, undo that survives restarts, improving builds from before a restart | Done |
+| 5.1. Fail early | Problems caught before or during the design, clear reasons, `/build cancel`, progress bar, usage totals | An oversized request is stopped before anything is sent |
+| 5.2. Settings | A settings window with connections, model, limits and debug | Every setting in it can be changed without opening a file |
+| 5.3. Your builds | Outline before placing, history window, redo, building again elsewhere | A past build can be placed again without the AI |
 | 6. Release (v1.0) | Claude, README, setup steps | Someone else could install it |
 
 Phase 4a is the real test of quality. If improved builds are still weak, change the approach before adding more. Claude can move earlier once the API credit is claimed, since it only needs a key.
@@ -106,6 +109,30 @@ References are for style, not for copying. Don't commit other people's images or
 - Undo and improve never remove a container that has items in it. It stays, and the player is told where. If something with its own contents was there before the build, the container has to be emptied first.
 - When builds from different players overlap, undoing the lower one leaves the newer one alone. The newer one then remembers what was below both.
 
+## Fail early (Phase 5.1)
+
+- **Before sending:** the plugin looks for sizes in the request, such as "200x200", "200 by 200" or "200 blocks wide". Above `max-size`, nothing is sent, and chat offers [Build it at 64] and, for admins up to 256, [Raise the limit]. A missing key, sign-in or reference is reported here too.
+- **While the AI writes:** the design gives its size near the start, so the plugin stops the request as soon as the size, or any finished part, is over a limit. Today that is only checked at the end.
+- **Room in the world:** height can only be checked once the design is known, so that stays at the end.
+- **Reasons:** the answer format gets a field where the AI can say why it can't do something. Gemini's block codes (safety, jailbreak, prohibited content, blocklist) are explained in plain words. ChatGPT's own words are shown when it gives any. When neither gives a reason, the message says so instead of guessing.
+- **Cancel:** `/build cancel` and a [Cancel] button close the request. What the AI already used still counts.
+- **Progress bar:** the step and the time passed. No percentage, because the AI doesn't say how much is left.
+- **Usage:** debug shows tokens for each build and today's total per model. As of 2026-12-27 neither service documents a way to see what's left, so there is a link to its usage page. Builds use the free tier or the ChatGPT plan, so there is no price per build to show.
+
+## Settings (Phase 5.2)
+
+- `/builder settings` (admins) opens Minecraft's own dialog window, using Paper's dialog API.
+- **Connections:** Gemini and ChatGPT as connected or not, with buttons to sign in, sign out and test. A key only ever shows as dots, the same number for every key. Keys are still typed into `keys.yml`, never in game.
+- **Settings:** model, `max-size`, `max-blocks` and debug.
+- **Info:** today's usage, and how many objects and references there are.
+
+## Your builds (Phase 5.3)
+
+- **Outline:** a finished design first shows as a particle box, with [Place], [Move here] and [Discard]. Can be turned off in settings.
+- **History:** a window with the last 10 builds: description, model, date and size, with [Teleport] and [Build again here]. Builds from before this phase have no model saved.
+- **Redo:** `/build redo` brings back the build that was just undone, without the AI, until something else is built.
+- Undo still only removes the newest build.
+
 ## Later, only if wanted
 
-In-game settings menu, preview before placing, a mod for real screenshots, 1.8.9-compatible export.
+Undoing any build from the history, a mod for real screenshots, 1.8.9-compatible export.
