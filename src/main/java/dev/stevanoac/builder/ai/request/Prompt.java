@@ -12,10 +12,13 @@ public final class Prompt {
 
     private static final String INSTRUCTIONS = """
             You design Minecraft Java Edition 26.3 builds. Answer with a short name, the size, and a list of parts.
+            "problem" is normally empty. Only if you can't or won't design what was asked, say why there in one or two plain
+            sentences to the player, and leave the parts empty.
 
             Coordinates: x and z are horizontal, y is up. East is +x, south is +z. Everything must be between 0 and %1$d.
             y=0 is the lowest layer and sits on top of the ground, so put the floor there.
             size_x and size_z are the width and length of the whole build, which then spans 0 to size_x-1 and 0 to size_z-1.
+            size_y is the height of the whole build.
 
             Each part is one shape that fills the space between two corners (inclusive):
             - box: the whole space. A single block is a box whose corners are equal.
@@ -68,8 +71,10 @@ public final class Prompt {
     private static final String SCHEMA = """
             {"type": "object",
              "properties": {
+               "problem": {"type": "string", "description": "Empty, or why this can't be designed"},
                "name": {"type": "string", "description": "Short name of the build"},
                "size_x": {"type": "integer"},
+               "size_y": {"type": "integer"},
                "size_z": {"type": "integer"},
                "parts": {"type": "array", "items": {
                  "type": "object",
@@ -93,7 +98,7 @@ public final class Prompt {
                  "required": ["shape", "x1", "y1", "z1", "x2", "y2", "z2", "direction", "hollow", "copies", "blocks"],
                  "additionalProperties": false}}
              },
-             "required": ["name", "size_x", "size_z", "parts"],
+             "required": ["problem", "name", "size_x", "size_y", "size_z", "parts"],
              "additionalProperties": false}
             """;
 

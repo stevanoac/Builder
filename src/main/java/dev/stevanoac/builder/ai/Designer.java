@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.Consumer;
 
 /** Gets a design from a provider off the main thread, trying again while the model is unavailable. */
@@ -29,12 +30,12 @@ public final class Designer {
 
     /**
      * Completes with the design JSON, or with a BuildException. {@code log} gets progress and {@code retrying} gets
-     * each retry. Both are called from a background thread.
+     * each retry. Both are called from a background thread. Cancelling the result ends the request.
      */
-    public CompletableFuture<String> design(Provider provider, ModelRequest request, Consumer<String> log,
+    public CompletableFuture<String> design(Provider provider, ModelRequest request, Progress log,
                                      Consumer<String> retrying) {
         CompletableFuture<String> result = new CompletableFuture<>();
-        executor.execute(() -> {
+        Future<?> task = executor.submit(() -> {
             try {
                 result.complete(attempts(provider, request, log, retrying));
             } catch (BuildException e) {
@@ -46,10 +47,15 @@ public final class Designer {
                 result.completeExceptionally(new BuildException("Couldn't get a design: " + cause));
             }
         });
+        result.whenComplete((design, error) -> {
+            if (result.isCancelled()) {
+                task.cancel(true);
+            }
+        });
         return result;
     }
 
-    private String attempts(Provider provider, ModelRequest request, Consumer<String> log, Consumer<String> retrying)
+    private String attempts(Provider provider, ModelRequest request, Progress log, Consumer<String> retrying)
             throws BuildException, InterruptedException {
         for (int retries = 0; ; retries++) {
             UnavailableException failure;
@@ -60,11 +66,16 @@ public final class Designer {
             } catch (IOException e) {
                 failure = ModelStream.unreachable("the model", e);
             }
+            // Reading a reply reports an interruption as a broken connection.
+            if (Thread.interrupted()) {
+                throw new InterruptedException();
+            }
             if (!failure.retry || retries >= retryDelays.length || executor.isShutdown()) {
                 throw failure;
             }
             retrying.accept(failure.getMessage() + " Trying again in " + retryDelays[retries].toSeconds()
                     + " s (attempt " + (retries + 2) + " of " + (retryDelays.length + 1) + ").");
+            log.step("Waiting to try again");
             Thread.sleep(retryDelays[retries]);
         }
     }

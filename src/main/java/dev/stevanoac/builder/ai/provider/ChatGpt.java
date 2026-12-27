@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
+import dev.stevanoac.builder.ai.Progress;
 import dev.stevanoac.builder.ai.request.ModelRequest;
 import dev.stevanoac.builder.error.BuildException;
 import dev.stevanoac.builder.error.UnavailableException;
@@ -15,7 +16,6 @@ import java.net.http.HttpRequest;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
-import java.util.function.Consumer;
 
 /** Asks ChatGPT for a design, on the signed-in player's plan. API: https://developers.openai.com/siwc */
 public final class ChatGpt implements Provider {
@@ -79,7 +79,14 @@ public final class ChatGpt implements Provider {
     }
 
     @Override
-    public String design(ModelRequest request, Consumer<String> log) throws BuildException, InterruptedException {
+    public void ready() throws BuildException {
+        if (!tokens.signedIn()) {
+            throw new BuildException(ChatGptLogin.NOT_SIGNED_IN);
+        }
+    }
+
+    @Override
+    public String design(ModelRequest request, Progress log) throws BuildException, InterruptedException {
         try {
             String token = tokens.accessToken();
             boolean refreshed = false;
@@ -107,12 +114,12 @@ public final class ChatGpt implements Provider {
         return HttpRequest.newBuilder(URI.create(base + path)).header("Authorization", "Bearer " + token);
     }
 
-    private String attempt(ModelRequest request, String token, boolean reasoning, Consumer<String> log)
+    private String attempt(ModelRequest request, String token, boolean reasoning, Progress log)
             throws BuildException, InterruptedException {
         HttpRequest.Builder post = authorized("/responses", token)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body(request, reasoning)));
-        ModelStream.Draft draft = new ModelStream.Draft("ChatGPT", log);
+        ModelStream.Draft draft = new ModelStream.Draft("ChatGPT", request, log);
         StringBuilder refusal = new StringBuilder();
         return stream.stream("ChatGPT", post, Rejected::new, log, event -> {
             switch (event.get("type").getAsString()) {
@@ -134,7 +141,7 @@ public final class ChatGpt implements Provider {
                     JsonObject response = event.getAsJsonObject("response");
                     finished(response, draft);
                     String reason = string(object(response, "incomplete_details"), "reason");
-                    throw reason.equals("content_filter") ? noDesign(reason) : new BuildException(
+                    throw reason.equals("content_filter") ? filtered() : new BuildException(
                             "The design was too long for ChatGPT to finish. Ask for something smaller or simpler.");
                 }
                 case "response.failed" -> {
@@ -206,12 +213,16 @@ public final class ChatGpt implements Provider {
 
     private static void finished(JsonObject response, ModelStream.Draft draft) {
         JsonObject usage = object(response, "usage");
-        draft.finished(usage == null ? "" : ModelStream.Draft.tokens(usage, "input_tokens", "output_tokens",
-                object(usage, "output_tokens_details"), "reasoning_tokens"));
+        draft.finished(usage, "input_tokens", "output_tokens", object(usage, "output_tokens_details"), "reasoning_tokens");
     }
 
     private static BuildException refused(String why) {
         return new BuildException("ChatGPT declined to design this: " + why);
+    }
+
+    private static BuildException filtered() {
+        return new BuildException("OpenAI's content filter stopped this. It doesn't say which part, so check your description "
+                + "and any reference pictures.");
     }
 
     private static BuildException noDesign(String why) {
@@ -227,6 +238,9 @@ public final class ChatGpt implements Provider {
         String what = status != 0 ? "HTTP " + status : code;
         if (status >= 500 || code.endsWith("_unavailable") || code.equals("server_error") || code.contains("overloaded")) {
             return new UnavailableException("ChatGPT is overloaded or down right now (" + what + ").", true);
+        }
+        if (code.equals("content_filter") || code.equals("content_policy_violation")) {
+            return filtered();
         }
         if (code.endsWith("user_not_eligible")) {
             return new BuildException("This ChatGPT account can't share its plan with apps.");

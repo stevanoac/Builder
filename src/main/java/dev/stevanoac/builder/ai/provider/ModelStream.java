@@ -2,6 +2,9 @@ package dev.stevanoac.builder.ai.provider;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dev.stevanoac.builder.ai.Progress;
+import dev.stevanoac.builder.ai.request.ModelRequest;
+import dev.stevanoac.builder.design.Sizes;
 import dev.stevanoac.builder.error.BuildException;
 import dev.stevanoac.builder.error.UnavailableException;
 
@@ -142,28 +145,36 @@ public final class ModelStream {
     static final class Draft {
 
         private final String name;
-        private final Consumer<String> log;
+        private final ModelRequest request;
+        private final Progress log;
         private final long start = System.nanoTime();
         private final StringBuilder text = new StringBuilder();
         private long lastProgress;
 
-        Draft(String name, Consumer<String> log) {
+        Draft(String name, ModelRequest request, Progress log) {
             this.name = name;
+            this.request = request;
             this.log = log;
         }
 
         void thinking(String summary) {
+            log.step(name + " is thinking");
             summary.replace("**", "").lines().map(String::strip).filter(s -> !s.isEmpty()).findFirst()
                     .ifPresent(line -> log.accept("Thinking: " + line));
         }
 
-        void append(String delta) {
+        /** Throws as soon as the design can't be used, so the rest isn't waited for. */
+        void append(String delta) throws BuildException {
             long now = System.nanoTime();
             if (text.isEmpty()) {
                 log.accept(name + " started writing the design after " + seconds() + " s.");
+                log.step(name + " is writing the design");
                 lastProgress = now;
             }
+            // Overlaps the piece before, because a number may be split between the two.
+            int from = Math.max(0, text.length() - Sizes.OVERLAP);
             text.append(delta);
+            request.check(text.substring(from));
             if (now - lastProgress >= Duration.ofSeconds(10).toNanos()) {
                 log.accept("Still writing: " + text.length() + " characters so far.");
                 lastProgress = now;
@@ -174,14 +185,18 @@ public final class ModelStream {
             return text.toString();
         }
 
-        /** {@code tokens} is empty when the provider didn't report usage. */
-        void finished(String tokens) {
-            log.accept(name + " finished in " + seconds() + " s." + tokens);
+        /** {@code usage} is null when the provider didn't report it. The other names are its fields. */
+        void finished(JsonObject usage, String in, String out, JsonObject details, String thinking) {
+            log.accept(name + " finished in " + seconds() + " s." + (usage == null ? ""
+                    : " Tokens: " + count(usage, in) + " in, " + count(usage, out) + " out, "
+                    + count(details, thinking) + " thinking."));
+            if (usage != null) {
+                log.used(usage.has("total_tokens") ? usage.get("total_tokens").getAsLong() : number(usage, in) + number(usage, out));
+            }
         }
 
-        static String tokens(JsonObject usage, String in, String out, JsonObject details, String thinking) {
-            return " Tokens: " + count(usage, in) + " in, " + count(usage, out) + " out, "
-                    + count(details, thinking) + " thinking.";
+        private static long number(JsonObject usage, String field) {
+            return usage.has(field) ? usage.get(field).getAsLong() : 0;
         }
 
         private static String count(JsonObject usage, String field) {

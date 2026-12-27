@@ -119,6 +119,19 @@ class ChatGptTest {
     }
 
     @Test
+    void explainsTheContentFilter() {
+        events("{\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"content_filter\"}}}");
+        assertTrue(failure().getMessage().contains("content filter"));
+    }
+
+    @Test
+    void asksToSignInBeforeSending() {
+        signedIn = false;
+        assertTrue(assertThrows(BuildException.class, () -> chatGpt.ready()).getMessage().contains("/builder login"));
+        assertTrue(bodies.isEmpty());
+    }
+
+    @Test
     void sendsAStrictRequestAndJoinsTheText() throws Exception {
         events("{\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"**Plan\"}",
                 "{\"type\":\"response.reasoning_summary_text.done\",\"text\":\"**Planning walls**\\nmore\"}",

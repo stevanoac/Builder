@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
+import dev.stevanoac.builder.ai.Progress;
 import dev.stevanoac.builder.ai.request.ModelRequest;
 import dev.stevanoac.builder.error.BuildException;
 import dev.stevanoac.builder.error.UnavailableException;
@@ -15,7 +16,6 @@ import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.function.Consumer;
 
 /** Asks Gemini for a design. API reference: https://aistudio.google.com/api-reference/interactions */
 public final class Gemini implements Provider {
@@ -43,11 +43,21 @@ public final class Gemini implements Provider {
     }
 
     @Override
-    public String design(ModelRequest request, Consumer<String> log) throws BuildException, InterruptedException {
+    public void ready() throws BuildException {
+        apiKey();
+    }
+
+    private String apiKey() throws BuildException {
         String apiKey = key.get();
         if (apiKey == null || apiKey.isBlank()) {
             throw new BuildException("Add your Gemini API key to plugins/Builder/keys.yml first.");
         }
+        return apiKey;
+    }
+
+    @Override
+    public String design(ModelRequest request, Progress log) throws BuildException, InterruptedException {
+        String apiKey = apiKey();
         HttpRequest.Builder post = HttpRequest.newBuilder(endpoint)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body(request)));
@@ -58,7 +68,7 @@ public final class Gemini implements Provider {
             throw new BuildException("Your Gemini API key has characters that aren't allowed. Check keys.yml.");
         }
 
-        ModelStream.Draft draft = new ModelStream.Draft("Gemini", log);
+        ModelStream.Draft draft = new ModelStream.Draft("Gemini", request, log);
         Set<Integer> thoughts = new HashSet<>();
         return stream.stream("Gemini", post, Gemini::explainError, log, event -> {
             switch (event.get("event_type").getAsString()) {
@@ -147,13 +157,8 @@ public final class Gemini implements Provider {
 
     private static String finish(JsonObject interaction, ModelStream.Draft draft) throws BuildException {
         String status = interaction.get("status").getAsString();
-        String tokens = "";
-        if (interaction.has("usage")) {
-            JsonObject usage = interaction.getAsJsonObject("usage");
-            tokens = ModelStream.Draft.tokens(usage, "total_input_tokens", "total_output_tokens",
-                    usage, "total_thought_tokens");
-        }
-        draft.finished(tokens);
+        JsonObject usage = interaction.has("usage") ? interaction.getAsJsonObject("usage") : null;
+        draft.finished(usage, "total_input_tokens", "total_output_tokens", usage, "total_thought_tokens");
         if (status.equals("incomplete")) {
             throw new BuildException("The design was too long for Gemini to finish. Ask for something smaller or simpler.");
         }
@@ -166,9 +171,22 @@ public final class Gemini implements Provider {
     private static BuildException explainStreamError(String code, String message) {
         return switch (code) {
             case "rate_limit_exceeded", "quota_exceeded", "too_many_requests" -> explainError(429, "");
+            case "safety", "jailbreak", "prohibited_content", "blocklist" -> blocked(code);
             case "service_unavailable", "api_error", "deadline_exceeded", "gateway_timeout" -> overloaded(code);
             default -> new BuildException("Gemini reported an error: " + message);
         };
+    }
+
+    /** Gemini names the filter, but never says which part of the request set it off. */
+    private static BuildException blocked(String code) {
+        String why = switch (code) {
+            case "safety" -> "its safety filter found something harmful or explicit";
+            case "jailbreak" -> "it looked like an attempt to get around its rules";
+            case "prohibited_content" -> "it contains something Google never allows";
+            default -> "it contains a word on a blocked list";
+        };
+        return new BuildException("Gemini blocked this: " + why
+                + ". It doesn't say which part, so check your description and any reference pictures.");
     }
 
     private static BuildException overloaded(String code) {
@@ -192,7 +210,12 @@ public final class Gemini implements Provider {
             var root = JsonParser.parseString(body);
             // Real errors arrive wrapped in an array, although the docs show a plain object.
             JsonObject error = (root.isJsonArray() ? root.getAsJsonArray().get(0) : root).getAsJsonObject();
-            message = error.getAsJsonObject("error").get("message").getAsString();
+            error = error.getAsJsonObject("error");
+            if (error.has("code") && Set.of("safety", "jailbreak", "prohibited_content", "blocklist")
+                    .contains(error.get("code").getAsString())) {
+                return blocked(error.get("code").getAsString());
+            }
+            message = error.get("message").getAsString();
         } catch (RuntimeException ignored) {
             // Not JSON; the status code is all we have.
         }

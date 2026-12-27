@@ -2,6 +2,7 @@ package dev.stevanoac.builder.command;
 
 import dev.stevanoac.builder.ai.Designer;
 import dev.stevanoac.builder.ai.Models;
+import dev.stevanoac.builder.ai.Progress;
 import dev.stevanoac.builder.ai.provider.ChatGpt;
 import dev.stevanoac.builder.ai.provider.ChatGptLogin;
 import dev.stevanoac.builder.ai.request.DescribeRequest;
@@ -10,6 +11,7 @@ import dev.stevanoac.builder.design.SavedObject;
 import dev.stevanoac.builder.error.BuildException;
 import dev.stevanoac.builder.storage.Descriptions;
 import dev.stevanoac.builder.storage.ObjectFolder;
+import dev.stevanoac.builder.storage.Usage;
 import dev.stevanoac.commando.annotation.Command;
 import dev.stevanoac.commando.annotation.Default;
 import dev.stevanoac.commando.annotation.Help;
@@ -43,10 +45,11 @@ public final class BuilderCommand {
     private final AtomicBoolean describing = new AtomicBoolean();
     private final ChatGptLogin login;
     private final ChatGpt chatGpt;
+    private final Usage usage;
     private final Set<UUID> debugging;
 
     public BuilderCommand(JavaPlugin plugin, Models models, Designer designer, ObjectFolder objects, Descriptions descriptions,
-                   ChatGptLogin login, ChatGpt chatGpt, Set<UUID> debugging) {
+                   ChatGptLogin login, ChatGpt chatGpt, Usage usage, Set<UUID> debugging) {
         this.plugin = plugin;
         this.models = models;
         this.designer = designer;
@@ -54,6 +57,7 @@ public final class BuilderCommand {
         this.descriptions = descriptions;
         this.login = login;
         this.chatGpt = chatGpt;
+        this.usage = usage;
         this.debugging = debugging;
     }
 
@@ -160,7 +164,7 @@ public final class BuilderCommand {
                             entry.getValue().drawings(BuildCommand::colour))).toList());
             try {
                 Map<String, String> written = request.parse(designer.design(models.provider(model), request,
-                        plugin.getLogger()::info, line -> tell(sender, Chat::info, line)).join());
+                        progress(model), line -> tell(sender, Chat::info, line)).join());
                 // Saved after every request, so a failure later on doesn't waste the ones before it.
                 descriptions.save(found, written);
                 saved += written.size();
@@ -175,6 +179,20 @@ public final class BuilderCommand {
         }
         tell(sender, Chat::success, "Described " + count(saved) + ". See them with /builder objects, or change them in plugins/Builder/descriptions.yml."
                 + (saved < missing.size() ? " The model skipped " + (missing.size() - saved) + ": run it again for those." : ""));
+    }
+
+    private Progress progress(String model) {
+        return new Progress() {
+            @Override
+            public void accept(String line) {
+                plugin.getLogger().info(line);
+            }
+
+            @Override
+            public void used(long tokens) {
+                accept(usage.add(model, tokens));
+            }
+        };
     }
 
     private static String count(int objects) {

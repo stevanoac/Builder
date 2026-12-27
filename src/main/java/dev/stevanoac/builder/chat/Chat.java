@@ -36,6 +36,31 @@ public final class Chat {
         line(to, "· ", NamedTextColor.DARK_GRAY, message, NamedTextColor.GRAY);
     }
 
+    public static void designing(Audience to, String message) {
+        to.sendMessage(Component.text()
+                .append(Component.text("● ", ACCENT))
+                .append(Component.text(message + "  ", NamedTextColor.WHITE))
+                .append(Component.text("[Cancel]", ACCENT)
+                        .clickEvent(ClickEvent.runCommand("/build cancel"))
+                        .hoverEvent(Component.text("Stop designing this"))));
+    }
+
+    /** Ways to go on with a build that is over the limit. {@code raise} is 0 if raising the limit isn't possible. */
+    public static void offerSize(Audience to, int limit, int raise) {
+        var line = Component.text()
+                .append(Component.text("[Build it at " + limit + "]", ACCENT)
+                        .clickEvent(ClickEvent.runCommand("/build --fit"))
+                        .hoverEvent(Component.text("The AI scales it down to fit")));
+        if (raise > 0) {
+            line.append(Component.text("  "))
+                    .append(Component.text("[Raise the limit to " + raise + "]", ACCENT)
+                            .clickEvent(ClickEvent.runCommand("/build --raise"))
+                            .hoverEvent(Component.text("Changes max-size for every build, then designs this one.\n"
+                                    + "Big builds can also reach max-blocks. Both are in config.yml.")));
+        }
+        to.sendMessage(line);
+    }
+
     public static void built(Audience to, String name, boolean maySave) {
         var line = Component.text()
                 .append(Component.text("✔ ", NamedTextColor.GREEN))
@@ -72,6 +97,7 @@ public final class Chat {
         command(to, "/build <description>", "Design and place a build", ClickEvent.suggestCommand("/build "));
         command(to, "/build --ref <folder> <description>", "Follow the style of your references", ClickEvent.suggestCommand("/build --ref "));
         command(to, "/build improve <what to change>", "Fix or change your last build", ClickEvent.suggestCommand("/build improve "));
+        command(to, "/build cancel", "Stop the design being made", ClickEvent.runCommand("/build cancel"));
         command(to, "/build undo", "Remove your last build", ClickEvent.runCommand("/build undo"));
         command(to, "/build save <name>", "Keep your last build as an object", ClickEvent.suggestCommand("/build save "));
         command(to, "/builder model <name>", "Switch model", ClickEvent.suggestCommand("/builder model "));
@@ -141,6 +167,17 @@ public final class Chat {
                         .clickEvent(ClickEvent.openUrl(url.toString()))
                         .hoverEvent(Component.text("Opens OpenAI's sign-in page in your browser"))));
         to.sendMessage(Component.text("Open it on the PC that runs this server, within 5 minutes.", NamedTextColor.GRAY));
+    }
+
+    /** Where to see what's left, because no provider tells the plugin. */
+    public static void usagePage(Audience to, boolean chatGpt) {
+        if (chatGpt) {
+            manageUsage(to);
+            return;
+        }
+        to.sendMessage(Component.text("[Gemini limits]", ACCENT)
+                .clickEvent(ClickEvent.openUrl("https://aistudio.google.com/rate-limit"))
+                .hoverEvent(Component.text("Opens your Gemini usage page")));
     }
 
     public static void manageUsage(Audience to) {

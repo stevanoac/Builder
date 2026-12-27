@@ -15,6 +15,7 @@ import dev.stevanoac.builder.storage.Descriptions;
 import dev.stevanoac.builder.storage.History;
 import dev.stevanoac.builder.storage.ObjectFolder;
 import dev.stevanoac.builder.storage.ReferenceFolder;
+import dev.stevanoac.builder.storage.Usage;
 import dev.stevanoac.builder.storage.YamlFile;
 import dev.stevanoac.commando.Commando;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -32,6 +33,7 @@ public final class Builder extends JavaPlugin {
     private final Designer designer = new Designer();
     private ChatGptLogin login;
     private History history;
+    private BuildCommand build;
 
     @Override
     public void onEnable() {
@@ -54,12 +56,14 @@ public final class Builder extends JavaPlugin {
         referenceFolder.mkdirs();
         ReferenceFolder references = new ReferenceFolder(referenceFolder);
         history = new History(new File(getDataFolder(), "history"), getLogger()::warning);
+        Usage usage = new Usage(new File(getDataFolder(), "usage.yml"));
         Set<UUID> debugging = new HashSet<>();
+        build = new BuildCommand(this, models, designer, objects, references, history, usage, debugging);
         new Commando(this)
                 .registerAdapter(ModelName.class, new ModelName.Adapter(models::all))
                 .registerAdapter(ReferenceName.class, new ReferenceName.Adapter(references))
-                .register(new BuildCommand(this, models, designer, objects, references, history, debugging),
-                        new BuilderCommand(this, models, designer, objects, descriptions, login, chatGpt, debugging));
+                .register(build,
+                        new BuilderCommand(this, models, designer, objects, descriptions, login, chatGpt, usage, debugging));
 
         if (login.signedIn()) {
             Thread.startVirtualThread(() -> {
@@ -76,6 +80,9 @@ public final class Builder extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (build != null) {
+            build.close();
+        }
         designer.close();
         stream.close();
         if (history != null) {

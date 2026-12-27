@@ -57,7 +57,7 @@ public final class ChatGptLogin implements Tokens {
     private static final String PLAN_SCOPE = "chatgpt.tokens.use.direct";
     private static final String RESOURCE = "https://api.openai.com/v1";
     private static final String CALLBACK = "/auth/callback";
-    private static final String NOT_SIGNED_IN = "Sign in to ChatGPT first with /builder login.";
+    static final String NOT_SIGNED_IN = "Sign in to ChatGPT first with /builder login.";
     private static final String EXPIRED = "Your ChatGPT sign-in has expired. Use /builder login to sign in again.";
     private static final String NO_PLAN =
             "ChatGPT plan use wasn't allowed. Use /builder login to sign in again and allow it.";

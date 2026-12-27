@@ -10,6 +10,7 @@ import dev.stevanoac.builder.ai.request.DesignRequest;
 import dev.stevanoac.builder.ai.request.Prompt;
 import dev.stevanoac.builder.design.SavedObject;
 import dev.stevanoac.builder.error.BuildException;
+import dev.stevanoac.builder.error.TooBigException;
 import dev.stevanoac.builder.error.UnavailableException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -252,6 +253,42 @@ class GeminiTest {
         assertTrue(error(200, events(COMPLETED)).contains("didn't produce"));
         assertTrue(error(200, events(text(0, "{"))).contains("closed before"));
         assertTrue(retry(thrown(200, events(text(0, "{")))));
+    }
+
+    @Test
+    void explainsBlockedRequests() throws IOException {
+        String event = "{\"event_type\":\"error\",\"error\":{\"message\":\"Input blocked: x\",\"code\":\"%s\"}}";
+        assertTrue(error(200, events(event.formatted("safety"))).contains("safety filter"));
+        assertTrue(error(200, events(event.formatted("prohibited_content"))).contains("never allows"));
+        assertTrue(error(400, "{\"error\":{\"code\":\"blocklist\",\"message\":\"Input blocked: x\"}}").contains("blocked list"));
+    }
+
+    @Test
+    void stopsReadingADesignThatIsTooBig() throws IOException {
+        // The reply never ends, so this only finishes if the design is dropped early. The number comes in two pieces.
+        Gemini gemini = gemini(200, events(text(0, "{\\\"size_x\\\": 2"), text(0, "00, ")), true, Duration.ofSeconds(30), Duration.ofSeconds(30));
+        assertEquals(200, assertInstanceOf(TooBigException.class, exception(design(gemini, log))).size);
+    }
+
+    @Test
+    void cancellingEndsTheRequestWithoutRetrying() throws Exception {
+        List<String> retries = new CopyOnWriteArrayList<>();
+        CountDownLatch ended = new CountDownLatch(1);
+        Gemini gemini = gemini(200, events(text(0, "{")), true, Duration.ofSeconds(30), Duration.ofSeconds(30));
+        Designer retrying = new Designer(Duration.ofMillis(1));
+        open.add(retrying::close);
+        CompletableFuture<String> design = retrying.design((request, log) -> {
+            try {
+                return gemini.design(request, log);
+            } finally {
+                ended.countDown();
+            }
+        }, REQUEST, log::add, retries::add);
+        assertTrue(stalled.await(5, TimeUnit.SECONDS));
+        design.cancel(true);
+        assertTrue(ended.await(3, TimeUnit.SECONDS));
+        Thread.sleep(200);
+        assertEquals(List.of(), retries);
     }
 
     @Test

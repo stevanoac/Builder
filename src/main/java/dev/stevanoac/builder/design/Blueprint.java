@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import dev.stevanoac.builder.error.BuildException;
+import dev.stevanoac.builder.error.TooBigException;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -14,6 +15,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 
 /** A checked design: one voxel per position, in placing order. */
 public record Blueprint(String name, List<Voxel> voxels, int parts) {
@@ -33,13 +35,16 @@ public record Blueprint(String name, List<Voxel> voxels, int parts) {
 
     public static Blueprint parse(String json, int maxSize, long maxBlocks, Map<String, SavedObject> objects,
                            Predicate<String> isRealBlock) throws BuildException {
-        String name;
-        int sizeX, sizeZ;
+        String name, problem;
+        int sizeX, sizeY, sizeZ;
         List<Spec> specs = new ArrayList<>();
         try {
             JsonObject root = JsonParser.parseString(json).getAsJsonObject();
             name = text(root.get("name"));
+            problem = root.has("problem") ? text(root.get("problem")) : "";
             sizeX = whole(root, "size_x");
+            // Only used for the limit, because the parts decide the real height.
+            sizeY = root.has("size_y") ? whole(root, "size_y") : 0;
             sizeZ = whole(root, "size_z");
             for (JsonElement element : root.getAsJsonArray("parts")) {
                 specs.add(spec(element.getAsJsonObject()));
@@ -48,13 +53,16 @@ public record Blueprint(String name, List<Voxel> voxels, int parts) {
             throw new BuildException(INCOMPLETE);
         }
         if (specs.isEmpty()) {
+            if (!problem.isBlank()) {
+                throw new BuildException("The AI didn't design this. It said: " + problem.strip());
+            }
             throw new BuildException("The AI's design was empty. Try describing it differently.");
         }
         if (sizeX < 1 || sizeZ < 1) {
             throw new BuildException(INCOMPLETE);
         }
-        if (sizeX > maxSize || sizeZ > maxSize) {
-            throw tooBig(maxSize);
+        if (max(sizeX, sizeY, sizeZ) > maxSize) {
+            throw new TooBigException(max(sizeX, sizeY, sizeZ), maxSize);
         }
 
         Palette palette = new Palette(isRealBlock);
@@ -66,7 +74,7 @@ public record Blueprint(String name, List<Voxel> voxels, int parts) {
             Random random = new Random(spec.seed);
             if (outside(part.x1(), part.x2(), maxSize) || outside(part.y1(), part.y2(), maxSize)
                     || outside(part.z1(), part.z2(), maxSize)) {
-                throw tooBig(maxSize);
+                throw new TooBigException(1 + max(part.x1(), part.y1(), part.z1(), part.x2(), part.y2(), part.z2()), maxSize);
             }
             if (spec.copies == Assembly.Copies.TURN_4 && sizeX != sizeZ) {
                 throw new BuildException("The AI tried to turn something around a build that isn't square. Try again.");
@@ -93,7 +101,7 @@ public record Blueprint(String name, List<Voxel> voxels, int parts) {
                 int depth = turns % 2 == 0 ? object.sizeZ() : object.sizeX();
                 int x = Math.min(part.x1(), part.x2()), y = Math.min(part.y1(), part.y2()), z = Math.min(part.z1(), part.z2());
                 if (x + width > maxSize || y + object.sizeY() > maxSize || z + depth > maxSize) {
-                    throw tooBig(maxSize);
+                    throw new TooBigException(max(x + width, y + object.sizeY(), z + depth), maxSize);
                 }
                 checkCopied(spec, x, x + width - 1, z, z + depth - 1, sizeX, sizeZ);
                 place(object, turns, x, y, z, palette, cells);
@@ -281,7 +289,7 @@ public record Blueprint(String name, List<Voxel> voxels, int parts) {
         return Math.min(a, b) < 0 || Math.max(a, b) >= limit;
     }
 
-    private static BuildException tooBig(int maxSize) {
-        return new BuildException("The AI's design was bigger than " + maxSize + " blocks across. Ask for something smaller.");
+    private static int max(int... values) {
+        return IntStream.of(values).max().orElseThrow();
     }
 }

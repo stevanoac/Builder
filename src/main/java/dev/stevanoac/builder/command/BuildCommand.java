@@ -17,11 +17,15 @@ import com.sk89q.worldedit.world.block.BlockState;
 import com.sk89q.worldedit.world.block.BlockStateHolder;
 import dev.stevanoac.builder.ai.Designer;
 import dev.stevanoac.builder.ai.Models;
+import dev.stevanoac.builder.ai.Progress;
+import dev.stevanoac.builder.ai.provider.Provider;
 import dev.stevanoac.builder.ai.request.DesignRequest;
 import dev.stevanoac.builder.chat.Chat;
 import dev.stevanoac.builder.design.Blueprint;
 import dev.stevanoac.builder.design.Picture;
+import dev.stevanoac.builder.design.Sizes;
 import dev.stevanoac.builder.error.BuildException;
+import dev.stevanoac.builder.error.TooBigException;
 import dev.stevanoac.builder.error.UnavailableException;
 import dev.stevanoac.builder.storage.History;
 import dev.stevanoac.builder.storage.ObjectFolder;
@@ -29,6 +33,7 @@ import dev.stevanoac.builder.storage.Placed;
 import dev.stevanoac.builder.storage.Placed.Design;
 import dev.stevanoac.builder.storage.Placed.Idea;
 import dev.stevanoac.builder.storage.ReferenceFolder;
+import dev.stevanoac.builder.storage.Usage;
 import dev.stevanoac.commando.annotation.Command;
 import dev.stevanoac.commando.annotation.Default;
 import dev.stevanoac.commando.annotation.Help;
@@ -71,11 +76,16 @@ import java.util.function.IntPredicate;
 import java.util.logging.Level;
 import java.util.stream.Collectors;
 
-/** /build &lt;description&gt;, --ref, improve, undo, save and retry. Everything here runs on the main thread; only the web request doesn't. */
+/** /build &lt;description&gt;, --ref, improve, cancel, undo, save and retry. Everything here runs on the main thread; only the web request doesn't. */
 @Command(name = "build", permission = "builder.build", description = "Design and place a build with AI")
 public final class BuildCommand {
 
     private static final int GAP = 3;
+    /** The highest max-size allowed. */
+    private static final int LARGEST = 256;
+
+    /** A request that was stopped because it needs {@code size} blocks along a side. */
+    private record Oversized(String model, Idea idea, Placed target, String feedback, int size) {}
 
     private final JavaPlugin plugin;
     private final Models models;
@@ -83,18 +93,21 @@ public final class BuildCommand {
     private final ObjectFolder objects;
     private final ReferenceFolder references;
     private final Set<UUID> debugging;
-    private final Set<UUID> waiting = new HashSet<>();
+    private final Usage usage;
+    private final Map<UUID, Job> jobs = new HashMap<>();
+    private final Map<UUID, Oversized> oversized = new HashMap<>();
     private final Map<UUID, BiConsumer<Player, String>> lastRequest = new HashMap<>();
     private final History history;
 
     public BuildCommand(JavaPlugin plugin, Models models, Designer designer, ObjectFolder objects, ReferenceFolder references,
-                 History history, Set<UUID> debugging) {
+                 History history, Usage usage, Set<UUID> debugging) {
         this.plugin = plugin;
         this.models = models;
         this.designer = designer;
         this.objects = objects;
         this.references = references;
         this.history = history;
+        this.usage = usage;
         this.debugging = debugging;
     }
 
@@ -118,7 +131,7 @@ public final class BuildCommand {
             Chat.info(player, "Put --ref first: /build --ref <folder> <description>");
             return;
         }
-        design(player, models.current(), new Idea(String.join(" ", description), null), null, "");
+        design(player, models.current(), new Idea(String.join(" ", description), null), null, "", false);
     }
 
     @Command(name = "--ref", description = "Build in the style of your references")
@@ -127,7 +140,7 @@ public final class BuildCommand {
             Chat.info(player, "Say what to build too: /build --ref " + reference.folder() + " <description>");
             return;
         }
-        design(player, models.current(), new Idea(String.join(" ", description), reference.folder()), null, "");
+        design(player, models.current(), new Idea(String.join(" ", description), reference.folder()), null, "", false);
     }
 
     @Command(name = "improve", description = "Fix or change your last build")
@@ -137,7 +150,66 @@ public final class BuildCommand {
             Chat.info(player, "Nothing to improve yet.");
             return;
         }
-        design(player, models.current(), build.idea(), build, String.join(" ", changes));
+        design(player, models.current(), build.idea(), build, String.join(" ", changes), false);
+    }
+
+    @Command(name = "cancel", description = "Stop the design being made")
+    public void cancel(Player player) {
+        Job job = jobs.remove(player.getUniqueId());
+        if (job == null) {
+            Chat.info(player, "Nothing to cancel.");
+            return;
+        }
+        job.cancel();
+        report(player.getUniqueId(), player.getName() + " cancelled their design");
+        Chat.success(player, "Cancelled. Nothing was placed.");
+    }
+
+    @Command(name = "--fit", description = "Scale the build down to the size limit")
+    public void fit(Player player) {
+        Oversized build = oversized.get(player.getUniqueId());
+        if (build == null) {
+            Chat.info(player, "There's no build waiting for a size.");
+            return;
+        }
+        String note = "Scale it down so that no side is longer than " + maxSize() + " blocks, whatever size is asked for above.";
+        Idea idea = build.target() != null ? build.idea()
+                : new Idea(build.idea().description() + "\n" + note, build.idea().reference());
+        design(player, build.model(), idea, build.target(),
+                build.target() == null ? "" : (build.feedback() + "\n" + note).strip(), true);
+    }
+
+    @Command(name = "--raise", permission = "builder.admin", description = "Raise the size limit for the build")
+    public void raise(Player player) {
+        Oversized build = oversized.get(player.getUniqueId());
+        if (build == null || build.size() > LARGEST) {
+            Chat.info(player, "There's no build waiting for a higher limit.");
+            return;
+        }
+        if (build.size() > maxSize()) {
+            plugin.getConfig().set("max-size", build.size());
+            plugin.saveConfig();
+            plugin.getLogger().info(player.getName() + " raised max-size to " + build.size());
+            Chat.success(player, "The limit is now " + build.size() + " blocks for every build.");
+        }
+        design(player, build.model(), build.idea(), build.target(), build.feedback(), true);
+    }
+
+    /** Removes every progress bar, for when the plugin stops. */
+    public void close() {
+        jobs.values().forEach(Job::end);
+    }
+
+    /** From config.yml, which is read again so edits work without a restart. */
+    private int maxSize() {
+        plugin.reloadConfig();
+        return Math.clamp(plugin.getConfig().getInt("max-size", 64), 1, LARGEST);
+    }
+
+    private void offerSize(Player player, Oversized build, int limit) {
+        oversized.put(player.getUniqueId(), build);
+        Chat.offerSize(player, limit, build.size() > limit && build.size() <= LARGEST
+                && player.hasPermission("builder.admin") ? build.size() : 0);
     }
 
     @Command(name = "retry", description = "Try your last build again with another model")
@@ -150,11 +222,14 @@ public final class BuildCommand {
         request.accept(player, model.id());
     }
 
-    /** Designs something new, or a better version of {@code target} if that isn't null. */
-    private void design(Player player, String model, Idea idea, Placed target, String feedback) {
+    /**
+     * Designs something new, or a better version of {@code target} if that isn't null. {@code sizeAgreed} means the player
+     * already chose what to do about a size over the limit.
+     */
+    private void design(Player player, String model, Idea idea, Placed target, String feedback, boolean sizeAgreed) {
         UUID id = player.getUniqueId();
-        if (waiting.contains(id)) {
-            Chat.info(player, "Still working on your last build.");
+        if (jobs.containsKey(id)) {
+            Chat.info(player, "Still working on your last build. Stop it with /build cancel.");
             return;
         }
         if (target != null && !isLast(id, target)) {
@@ -167,14 +242,30 @@ public final class BuildCommand {
             return;
         }
 
-        plugin.reloadConfig();
-        int maxSize = Math.clamp(plugin.getConfig().getInt("max-size", 64), 1, 256);
+        // Everything that can go wrong without asking the AI is checked before sending anything.
+        Provider provider = models.provider(model);
+        try {
+            provider.ready();
+        } catch (BuildException e) {
+            Chat.error(player, e.getMessage());
+            return;
+        }
+        int maxSize = maxSize();
+        int asked = Sizes.asked(target == null ? idea.description() : feedback);
+        if (!sizeAgreed && asked > maxSize) {
+            Chat.error(player, "You asked for " + asked + " blocks, but the limit is " + maxSize + ". Nothing was sent to the AI."
+                    + (asked > LARGEST ? " The limit can't go above " + LARGEST + "." : ""));
+            offerSize(player, new Oversized(model, idea, target, feedback, asked), maxSize);
+            return;
+        }
+        oversized.remove(id);
         long maxBlocks = Math.max(1, plugin.getConfig().getLong("max-blocks", 100_000));
         Location origin = player.getLocation();
         BlockFace facing = player.getFacing();
-        waiting.add(id);
-        lastRequest.put(id, (who, other) -> design(who, other, idea, target, feedback));
-        Chat.info(player, (target == null ? "Designing with " : "Improving \"" + target.design().blueprint().name() + "\" with ")
+        Job job = new Job(plugin, id);
+        jobs.put(id, job);
+        lastRequest.put(id, (who, other) -> design(who, other, idea, target, feedback, true));
+        Chat.designing(player, (target == null ? "Designing with " : "Improving \"" + target.design().blueprint().name() + "\" with ")
                 + model + (Models.isChatGpt(model) ? ", using your ChatGPT plan" : "")
                 + (idea.reference() == null ? "" : ", in the style of \"" + idea.reference() + "\"") + ". This can take a few minutes.");
         report(id, player.getName() + " asked " + model + (target == null ? " for: " + idea.description()
@@ -183,12 +274,13 @@ public final class BuildCommand {
 
         CompletableFuture
                 .supplyAsync(() -> objects.load(maxSize, line -> report(id, line)), Thread::startVirtualThread)
-                .thenCompose(saved -> designer.design(models.provider(model),
+                .thenCompose(saved -> job.send(() -> designer.design(provider,
                                 new DesignRequest(model, idea.description(), maxSize, maxBlocks, saved,
                                         revision(target, feedback), references(id, idea.reference())),
-                                line -> report(id, line), line -> announce(id, line))
+                                progress(id, model, job), line -> announce(id, line)))
                         // Still on the background thread: working out the shapes of a big design would freeze the server.
                         .thenApply(answer -> {
+                            job.step("Checking the design");
                             try {
                                 return new Design(answer, Blueprint.parse(answer, maxSize, maxBlocks, saved, BuildCommand::isRealBlock));
                             } catch (BuildException e) {
@@ -196,7 +288,33 @@ public final class BuildCommand {
                             }
                         }))
                 .whenComplete((design, error) -> onMainThread(() ->
-                        finish(id, model, idea, target, feedback, origin, facing, design, error)));
+                        finish(id, job, model, idea, target, feedback, origin, facing, design, error)));
+    }
+
+    private Progress progress(UUID id, String model, Job job) {
+        job.step("Waiting for " + model);
+        return new Progress() {
+            @Override
+            public void accept(String line) {
+                report(id, line);
+            }
+
+            @Override
+            public void step(String step) {
+                job.step(step);
+            }
+
+            @Override
+            public void used(long tokens) {
+                report(id, usage.add(model, tokens));
+                onMainThread(() -> {
+                    Player player = Bukkit.getPlayer(id);
+                    if (player != null && debugging.contains(id)) {
+                        Chat.usagePage(player, Models.isChatGpt(model));
+                    }
+                });
+            }
+        };
     }
 
     private List<DesignRequest.Reference> references(UUID id, String folder) {
@@ -224,14 +342,21 @@ public final class BuildCommand {
         return last != null && last.design() == build.design();
     }
 
-    private void finish(UUID id, String model, Idea idea, Placed target, String feedback, Location origin,
+    private void finish(UUID id, Job job, String model, Idea idea, Placed target, String feedback, Location origin,
                         BlockFace facing, Design design, Throwable error) {
-        waiting.remove(id);
+        if (!jobs.remove(id, job)) {
+            // Cancelled.
+            return;
+        }
+        job.end();
         Player player = Bukkit.getPlayer(id);
         if (error != null) {
             Throwable cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
             if (cause instanceof BuildException) {
                 fail(player, cause.getMessage());
+                if (cause instanceof TooBigException tooBig && player != null) {
+                    offerSize(player, new Oversized(model, idea, target, feedback, tooBig.size), maxSize());
+                }
                 if (cause instanceof UnavailableException && player != null) {
                     if (Models.isChatGpt(model)) {
                         Chat.manageUsage(player);

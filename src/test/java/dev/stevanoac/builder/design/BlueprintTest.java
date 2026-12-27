@@ -158,6 +158,13 @@ class BlueprintTest {
     }
 
     @Test
+    void passesOnWhyNothingWasDesigned() {
+        String json = "{\"problem\":\" I can't. \",\"name\":\"\",\"size_x\":0,\"size_z\":0,\"parts\":[]}";
+        BuildException e = assertThrows(BuildException.class, () -> Blueprint.parse(json, 10, 200, Map.of(), block -> true));
+        assertEquals("The AI didn't design this. It said: I can't.", e.getMessage());
+    }
+
+    @Test
     void rejectsEmptyAndOversizedDesigns() {
         BuildException empty = assertThrows(BuildException.class, () -> parse());
         assertTrue(empty.getMessage().contains("was empty"));

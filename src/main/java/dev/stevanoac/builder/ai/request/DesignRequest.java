@@ -2,6 +2,8 @@ package dev.stevanoac.builder.ai.request;
 
 import com.google.gson.JsonObject;
 import dev.stevanoac.builder.design.SavedObject;
+import dev.stevanoac.builder.design.Sizes;
+import dev.stevanoac.builder.error.BuildException;
 
 import java.util.List;
 import java.util.Map;
@@ -37,6 +39,11 @@ public record DesignRequest(String model, String description, int maxSize, long 
     @Override
     public JsonObject schema() {
         return Prompt.schema();
+    }
+
+    @Override
+    public void check(String piece) throws BuildException {
+        Sizes.check(piece, maxSize);
     }
 
     /** Every PNG to send, in the order the prompt describes them: the current design first, then the references. */
