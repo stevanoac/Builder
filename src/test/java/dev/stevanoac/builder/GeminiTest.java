@@ -1,0 +1,169 @@
+package dev.stevanoac.builder;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@Timeout(8)
+class GeminiTest {
+
+    private static final String COMPLETED = completed("completed");
+
+    private final List<String> log = new CopyOnWriteArrayList<>();
+    private final List<AutoCloseable> open = new ArrayList<>();
+    private final CountDownLatch release = new CountDownLatch(1);
+    private final CountDownLatch stalled = new CountDownLatch(1);
+    private volatile String requestBody;
+
+    @AfterEach
+    void cleanUp() throws Exception {
+        release.countDown();
+        for (AutoCloseable closeable : open) {
+            closeable.close();
+        }
+    }
+
+    private static String completed(String status) {
+        return "{\"event_type\":\"interaction.completed\",\"interaction\":{\"status\":\"" + status
+                + "\",\"usage\":{\"total_input_tokens\":1,\"total_output_tokens\":2,\"total_thought_tokens\":3}}}";
+    }
+
+    private static String text(int index, String text) {
+        return "{\"event_type\":\"step.delta\",\"index\":" + index + ",\"delta\":{\"type\":\"text\",\"text\":\"" + text + "\"}}";
+    }
+
+    private static String events(String... data) {
+        StringBuilder events = new StringBuilder();
+        for (String line : data) {
+            events.append("event: x\ndata: ").append(line).append("\n\n");
+        }
+        return events.toString();
+    }
+
+    /** Serves one canned reply. With {@code stall}, the response is then left open. */
+    private Gemini gemini(int status, String reply, boolean stall, Duration idle, Duration total) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
+        server.createContext("/", exchange -> {
+            requestBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(status, 0);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(reply.getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                if (stall) {
+                    stalled.countDown();
+                    release.await();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+        Gemini gemini = new Gemini(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/"), idle, total);
+        open.add(gemini::close);
+        open.add(() -> server.stop(0));
+        return gemini;
+    }
+
+    private static CompletableFuture<String> design(Gemini gemini, List<String> log) {
+        return gemini.design("secret-key", "model", "a hut", 10, 200, log::add);
+    }
+
+    private static String failure(CompletableFuture<String> design) {
+        ExecutionException e = assertThrows(ExecutionException.class, () -> design.get(5, TimeUnit.SECONDS));
+        return assertInstanceOf(BuildException.class, e.getCause()).getMessage();
+    }
+
+    private String error(int status, String reply) throws IOException {
+        return failure(design(gemini(status, reply, false, Duration.ofSeconds(5), Duration.ofSeconds(5)), log));
+    }
+
+    @Test
+    void joinsOnlyTheModelsOutput() throws Exception {
+        Gemini gemini = gemini(200, events(
+                "{\"event_type\":\"step.start\",\"index\":0,\"step\":{\"type\":\"thought\"}}",
+                "{\"event_type\":\"step.delta\",\"index\":0,\"delta\":{\"type\":\"thought_summary\","
+                        + "\"content\":{\"type\":\"text\",\"text\":\"\\n**Planning walls**\\nmore\"}}}",
+                text(0, "hmm"),
+                "{\"event_type\":\"step.start\",\"index\":1,\"step\":{\"type\":\"model_output\"}}",
+                text(1, "{"),
+                "{\"event_type\":\"something.new\"}",
+                text(1, "}"),
+                COMPLETED,
+                "[DONE]"), false, Duration.ofSeconds(5), Duration.ofSeconds(5));
+
+        assertEquals("{}", design(gemini, log).get(5, TimeUnit.SECONDS));
+
+        JsonObject sent = JsonParser.parseString(requestBody).getAsJsonObject();
+        assertTrue(sent.get("stream").getAsBoolean());
+        assertTrue(log.contains("Thinking: Planning walls"), log.toString());
+        assertTrue(log.getLast().contains("3 thinking"), log.toString());
+        assertTrue(log.stream().noneMatch(line -> line.contains("secret-key")));
+    }
+
+    @Test
+    void explainsHttpErrors() throws IOException {
+        assertTrue(error(400, "[{\"error\":{\"message\":\"no\",\"details\":[{\"reason\":\"API_KEY_INVALID\"}]}}]").contains("keys.yml"));
+        assertTrue(error(400, "[{\"error\":{\"message\":\"bad model\"}}]").contains("bad model"));
+        assertTrue(error(404, "{\"error\":{\"message\":\"gone\"}}").contains("gone"));
+        assertTrue(error(429, "").contains("limit"));
+        assertTrue(error(502, "<html>").contains("overloaded"));
+    }
+
+    @Test
+    void explainsStreamProblems() throws IOException {
+        String event = "{\"event_type\":\"error\",\"error\":{\"message\":\"boom\",\"code\":\"%s\"}}";
+        assertTrue(error(200, events(event.formatted("gateway_timeout"))).contains("overloaded"));
+        assertTrue(error(200, events(event.formatted("quota_exceeded"))).contains("limit"));
+        assertTrue(error(200, events(event.formatted("other"))).contains("boom"));
+        assertTrue(error(200, events("<html>")).contains("unexpected"));
+        assertTrue(error(200, events(completed("incomplete"))).contains("too long"));
+        assertTrue(error(200, events(completed("failed"))).contains("failed"));
+        assertTrue(error(200, events(COMPLETED)).contains("didn't produce"));
+        assertTrue(error(200, events(text(0, "{"))).contains("closed before"));
+    }
+
+    @Test
+    void givesUpWhenTheStreamGoesQuiet() throws IOException {
+        Gemini gemini = gemini(200, events(text(0, "{")), true, Duration.ofMillis(300), Duration.ofSeconds(30));
+        assertTrue(failure(design(gemini, log)).contains("nothing arrived"));
+    }
+
+    @Test
+    void givesUpAtTheTotalLimit() throws IOException {
+        Gemini gemini = gemini(200, events(text(0, "{")), true, Duration.ofSeconds(30), Duration.ofMillis(500));
+        assertTrue(failure(design(gemini, log)).contains("took longer"));
+    }
+
+    @Test
+    void closeEndsARunningDesign() throws Exception {
+        Gemini gemini = gemini(200, events(text(0, "{")), true, Duration.ofSeconds(30), Duration.ofSeconds(30));
+        CompletableFuture<String> design = design(gemini, log);
+        assertTrue(stalled.await(5, TimeUnit.SECONDS));
+        gemini.close();
+        failure(design);
+    }
+}

@@ -6,7 +6,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BlueprintTest {
 
@@ -54,29 +53,5 @@ class BlueprintTest {
     @ValueSource(strings = {"", "null", "[]", "{}", "{\"name\":\"x\",\"boxes\":[]}", "{\"name\":\"x\",\"boxes\":[{}]}", "{\"name\":\"x\",\"boxes\":[{\"x1\":"})
     void rejectsBrokenAnswers(String json) {
         assertThrows(BuildException.class, () -> Blueprint.parse(json, 10, 200, block -> true));
-    }
-
-    @Test
-    void readsOnlyTheModelsOutput() throws BuildException {
-        assertEquals("{}", Gemini.readAnswer(200, """
-                {"status":"completed","steps":[
-                  {"type":"thought","content":[{"type":"text","text":"hmm"}]},
-                  {"type":"model_output","content":[{"type":"text","text":"{}"}]}]}"""));
-    }
-
-    @Test
-    void explainsGeminiErrors() {
-        assertTrue(error(400, "[{\"error\":{\"message\":\"no\",\"details\":[{\"reason\":\"API_KEY_INVALID\"}]}}]").contains("keys.yml"));
-        assertTrue(error(400, "[{\"error\":{\"message\":\"bad model\"}}]").contains("bad model"));
-        assertTrue(error(404, "{\"error\":{\"message\":\"gone\"}}").contains("gone"));
-        assertTrue(error(429, "").contains("limit"));
-        assertTrue(error(502, "<html>").contains("overloaded"));
-        assertTrue(error(200, "<html>").contains("unexpected"));
-        assertTrue(error(200, "{\"status\":\"incomplete\"}").contains("too long"));
-        assertTrue(error(200, "{\"status\":\"failed\"}").contains("failed"));
-    }
-
-    private static String error(int status, String body) {
-        return assertThrows(BuildException.class, () -> Gemini.readAnswer(status, body)).getMessage();
     }
 }

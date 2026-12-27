@@ -4,6 +4,9 @@ import dev.stevanoac.commando.Commando;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
 
 public final class Builder extends JavaPlugin {
 
@@ -15,7 +18,13 @@ public final class Builder extends JavaPlugin {
         if (!new File(getDataFolder(), "keys.yml").exists()) {
             saveResource("keys.yml", false);
         }
-        new Commando(this).register(new BuildCommand(this, gemini));
+        Set<UUID> debugging = new HashSet<>();
+        new Commando(this)
+                .registerAdapter(ModelName.class, new ModelName.Adapter(() -> {
+                    reloadConfig();
+                    return getConfig().getStringList("models");
+                }))
+                .register(new BuildCommand(this, gemini, debugging), new BuilderCommand(this, debugging));
     }
 
     @Override

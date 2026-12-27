@@ -1,0 +1,96 @@
+package dev.stevanoac.builder;
+
+import net.kyori.adventure.audience.Audience;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextColor;
+import net.kyori.adventure.text.format.TextDecoration;
+
+import java.util.List;
+
+/** All chat output. Dynamic text only ever goes into Component.text, so it is never parsed as markup. */
+final class Chat {
+
+    private static final TextColor ACCENT = TextColor.color(0x5EB1FF);
+
+    private Chat() {
+    }
+
+    static void info(Audience to, String message) {
+        line(to, "● ", ACCENT, message, NamedTextColor.WHITE);
+    }
+
+    static void success(Audience to, String message) {
+        line(to, "✔ ", NamedTextColor.GREEN, message, NamedTextColor.WHITE);
+    }
+
+    static void error(Audience to, String message) {
+        line(to, "✖ ", NamedTextColor.RED, message, NamedTextColor.WHITE);
+    }
+
+    static void debug(Audience to, String message) {
+        line(to, "· ", NamedTextColor.DARK_GRAY, message, NamedTextColor.GRAY);
+    }
+
+    static void built(Audience to, String name) {
+        to.sendMessage(Component.text()
+                .append(Component.text("✔ ", NamedTextColor.GREEN))
+                .append(Component.text("Built \"" + name + "\"  ", NamedTextColor.WHITE))
+                .append(Component.text("[Undo]", ACCENT)
+                        .clickEvent(ClickEvent.runCommand("/build undo"))
+                        .hoverEvent(Component.text("Remove your last build"))));
+    }
+
+    static void help(Audience to, String currentModel) {
+        to.sendMessage(Component.empty());
+        to.sendMessage(Component.text()
+                .append(Component.text("Builder", ACCENT, TextDecoration.BOLD))
+                .append(Component.text("  " + currentModel, NamedTextColor.GRAY)));
+        command(to, "/build <description>", "Design and place a build", ClickEvent.suggestCommand("/build "));
+        command(to, "/build undo", "Remove your last build", ClickEvent.runCommand("/build undo"));
+        command(to, "/builder model <name>", "Switch model", ClickEvent.suggestCommand("/builder model "));
+        command(to, "/builder models", "List models", ClickEvent.runCommand("/builder models"));
+        command(to, "/builder debug", "Toggle build progress messages", ClickEvent.runCommand("/builder debug"));
+        String example = "/build a small stone watchtower";
+        to.sendMessage(Component.text()
+                .append(Component.text("Try ", NamedTextColor.GRAY))
+                .append(Component.text(example, ACCENT)
+                        .clickEvent(ClickEvent.suggestCommand(example))
+                        .hoverEvent(Component.text("Click to put this in your chat box"))));
+        to.sendMessage(Component.empty());
+    }
+
+    static void models(Audience to, List<String> models, String current) {
+        to.sendMessage(Component.empty());
+        to.sendMessage(Component.text("Models", ACCENT, TextDecoration.BOLD));
+        if (models.isEmpty()) {
+            to.sendMessage(Component.text("None listed. Add them under 'models' in config.yml.", NamedTextColor.GRAY));
+        }
+        for (String model : models) {
+            boolean active = model.equalsIgnoreCase(current);
+            to.sendMessage(Component.text()
+                    .append(Component.text(active ? "● " : "○ ", active ? ACCENT : NamedTextColor.DARK_GRAY))
+                    .append(Component.text(model, active ? NamedTextColor.WHITE : NamedTextColor.GRAY))
+                    .append(Component.text(active ? "  current" : "", NamedTextColor.DARK_GRAY))
+                    .clickEvent(ClickEvent.runCommand("/builder model " + model))
+                    .hoverEvent(Component.text("Use this model")));
+        }
+        to.sendMessage(Component.empty());
+    }
+
+    private static void line(Audience to, String symbol, TextColor symbolColor, String message, TextColor color) {
+        to.sendMessage(Component.text()
+                .append(Component.text(symbol, symbolColor))
+                .append(Component.text(message, color)));
+    }
+
+    private static void command(Audience to, String syntax, String description, ClickEvent click) {
+        to.sendMessage(Component.text()
+                .append(Component.text(syntax, ACCENT))
+                .append(Component.text("  " + description, NamedTextColor.GRAY))
+                .clickEvent(click)
+                .hoverEvent(Component.text(click.action() == ClickEvent.Action.RUN_COMMAND
+                        ? "Click to run" : "Click to type it")));
+    }
+}

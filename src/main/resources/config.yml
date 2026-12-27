@@ -1,7 +1,15 @@
 # Changes here apply to the next /build. No restart needed.
 
-# Free Gemini models worth trying: gemini-3.8-flash, gemini-4-hydrogen
+# The model in use. Change it in game with /builder model <name>.
 model: gemini-3.8-flash
+
+# Models offered in game. These are the free Gemini ones.
+models:
+  - gemini-3.8-flash
+  - gemini-4-hydrogen
+  - gemini-helium
+  - gemini-3.6-flash
+  - gemini-3.5-flash-lite
 
 # Largest build allowed, in blocks along each side (up to 256).
 max-size: 64
