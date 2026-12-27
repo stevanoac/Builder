@@ -1,0 +1,9 @@
+name: Builder
+version: '${version}'
+
+main: dev.stevanoac.builder.Builder
+api-version: '26.3'
+load: POSTWORLD
+
+authors: [ stevanoac ]
+website: https://stevanoac.dev/
