@@ -129,7 +129,7 @@ class ChatGptTest {
         assertEquals("build", format.get("name").getAsString());
         JsonObject schema = format.getAsJsonObject("schema");
         assertFalse(schema.get("additionalProperties").getAsBoolean());
-        assertFalse(schema.getAsJsonObject("properties").getAsJsonObject("boxes").getAsJsonObject("items")
+        assertFalse(schema.getAsJsonObject("properties").getAsJsonObject("parts").getAsJsonObject("items")
                 .get("additionalProperties").getAsBoolean());
         assertFalse(sent.has("temperature"));
         assertFalse(sent.has("max_output_tokens"));

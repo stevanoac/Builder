@@ -82,7 +82,7 @@ final class Gemini implements Provider {
         JsonObject schema = Prompt.schema();
         // Only OpenAI's strict mode wants this keyword.
         schema.remove("additionalProperties");
-        schema.getAsJsonObject("properties").getAsJsonObject("boxes").getAsJsonObject("items")
+        schema.getAsJsonObject("properties").getAsJsonObject("parts").getAsJsonObject("items")
                 .remove("additionalProperties");
 
         JsonObject format = new JsonObject();

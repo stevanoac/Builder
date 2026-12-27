@@ -28,7 +28,7 @@ Never reuse Claude or Google subscription login tokens inside the plugin: both f
 ## How a build works
 
 1. You run `/build <description>`, later with an optional reference folder.
-2. The model answers with building instructions. Today that is boxes; Phase 3 adds more tools.
+2. The model answers with building instructions. Each part is a shape (box, sphere, dome, cylinder, cone, pyramid, ramp or line) with a mix of blocks, and can be mirrored.
 3. The plugin checks them: real block names, size limit, no dangerous blocks.
 4. From Phase 4, the plugin draws views of the design and the model corrects it, at most 3 rounds.
 5. WorldEdit places it, and `/build undo` removes it.
@@ -42,9 +42,10 @@ Each phase ends in something that works and is pushed to GitHub.
 | Phase | What gets built | Done when |
 |---|---|---|
 | 0. Setup | Repo, test server, empty plugin | Done |
-| 1. First build | `/build`, undo, safety checks, debug mode, model switching, chat style | A build appears (done) and `/build undo` removes it (still to test) |
-| 2. Dependable models (built, waiting for in-game test) | Automatic retries when a provider is busy, a button to try another model, ChatGPT sign-in | The same `/build` works on Gemini and ChatGPT |
-| 3. Better building tools | Round shapes, lines, slopes, block mixes, mirroring and rotating, generated trees, rocks and terrain, placing your own `.schem` objects | Builds are no longer just boxes |
+| 1. First build | `/build`, undo, safety checks, debug mode, model switching, chat style | Done |
+| 2. Dependable models | Automatic retries when a provider is busy, a button to try another model, ChatGPT sign-in | Done |
+| 3a. Shapes (built, waiting for in-game test) | Round shapes, lines, slopes, block mixes, mirroring | Builds are no longer just boxes |
+| 3b. Nature and objects | Generated trees, rocks and terrain, placing your own `.schem` objects, rotated copies | Trees and terrain look natural, and your own objects appear in builds |
 | 4. Better quality | Look and fix, reference folders for images and `.schem` files | Fixed builds clearly beat first attempts |
 | 5. Working with builds | Follow-up edits ("make the roof taller"), saving as `.schem`, undo that survives restarts | A build can be changed and reused |
 | 6. Release (v1.0) | Claude, README, setup steps | Someone else could install it |

@@ -4,15 +4,16 @@ import com.sk89q.worldedit.EditSession;
 import com.sk89q.worldedit.WorldEdit;
 import com.sk89q.worldedit.WorldEditException;
 import com.sk89q.worldedit.bukkit.BukkitAdapter;
-import com.sk89q.worldedit.function.pattern.Pattern;
 import com.sk89q.worldedit.math.BlockVector3;
-import com.sk89q.worldedit.regions.CuboidRegion;
+import com.sk89q.worldedit.world.block.BlockState;
 import dev.stevanoac.commando.annotation.Command;
 import dev.stevanoac.commando.annotation.Default;
 import dev.stevanoac.commando.annotation.Help;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.block.structure.Mirror;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -104,12 +105,19 @@ final class BuildCommand {
 
         designer.design(models.provider(model), new DesignRequest(model, request, maxSize, maxBlocks),
                         line -> report(id, line), line -> announce(id, line))
-                .whenComplete((answer, error) ->
-                        onMainThread(() -> finish(id, model, origin, facing, maxSize, maxBlocks, answer, error)));
+                // Still on the background thread: working out the shapes of a big design would freeze the server.
+                .thenApply(answer -> {
+                    try {
+                        return Blueprint.parse(answer, maxSize, maxBlocks, BuildCommand::isRealBlock);
+                    } catch (BuildException e) {
+                        throw new CompletionException(e);
+                    }
+                })
+                .whenComplete((blueprint, error) ->
+                        onMainThread(() -> finish(id, model, origin, facing, blueprint, error)));
     }
 
-    private void finish(UUID id, String model, Location origin, BlockFace facing, int maxSize, long maxBlocks,
-                        String answer, Throwable error) {
+    private void finish(UUID id, String model, Location origin, BlockFace facing, Blueprint blueprint, Throwable error) {
         waiting.remove(id);
         Player player = Bukkit.getPlayer(id);
         if (error != null) {
@@ -136,10 +144,9 @@ final class BuildCommand {
             return;
         }
         try {
-            Blueprint blueprint = Blueprint.parse(answer, maxSize, maxBlocks, BuildCommand::isRealBlock);
             long started = System.nanoTime();
             place(id, blueprint, origin, facing);
-            report(id, "Placed \"" + blueprint.name() + "\": " + blueprint.boxes().size() + " boxes in "
+            report(id, "Placed \"" + blueprint.name() + "\": " + blueprint.parts() + " parts, "
                     + (System.nanoTime() - started) / 1_000_000 + " ms");
             Chat.built(player, blueprint.name());
         } catch (BuildException e) {
@@ -189,13 +196,13 @@ final class BuildCommand {
     private void place(UUID id, Blueprint blueprint, Location origin, BlockFace facing) throws BuildException, WorldEditException {
         int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
         int maxX = 0, maxY = 0, maxZ = 0;
-        for (Blueprint.Box box : blueprint.boxes()) {
-            minX = Math.min(minX, box.x1());
-            minY = Math.min(minY, box.y1());
-            minZ = Math.min(minZ, box.z1());
-            maxX = Math.max(maxX, box.x2());
-            maxY = Math.max(maxY, box.y2());
-            maxZ = Math.max(maxZ, box.z2());
+        for (Blueprint.Voxel voxel : blueprint.voxels()) {
+            minX = Math.min(minX, voxel.x());
+            minY = Math.min(minY, voxel.y());
+            minZ = Math.min(minZ, voxel.z());
+            maxX = Math.max(maxX, voxel.x());
+            maxY = Math.max(maxY, voxel.y());
+            maxZ = Math.max(maxZ, voxel.z());
         }
         int sizeX = maxX - minX + 1, sizeY = maxY - minY + 1, sizeZ = maxZ - minZ + 1;
 
@@ -222,17 +229,27 @@ final class BuildCommand {
         if (builds.size() > UNDO_LIMIT) {
             builds.removeLast();
         }
+        Map<BlockLook, BlockState> states = new HashMap<>();
         try (session) {
-            for (Blueprint.Box box : blueprint.boxes()) {
-                CuboidRegion region = new CuboidRegion(
-                        offset.add(box.x1(), box.y1(), box.z1()), offset.add(box.x2(), box.y2(), box.z2()));
-                Pattern block = BukkitAdapter.adapt(Bukkit.createBlockData(box.block()));
-                if (box.hollow()) {
-                    session.makeCuboidFaces(region, block);
-                } else {
-                    session.setBlocks(region, block);
-                }
+            for (Blueprint.Voxel voxel : blueprint.voxels()) {
+                BlockState state = states.computeIfAbsent(
+                        new BlockLook(voxel.block(), voxel.flipX(), voxel.flipZ()), BlockLook::state);
+                session.setBlock(offset.add(voxel.x(), voxel.y(), voxel.z()), state);
             }
+        }
+    }
+
+    private record BlockLook(String block, boolean flipX, boolean flipZ) {
+
+        BlockState state() {
+            BlockData data = Bukkit.createBlockData(block);
+            if (flipX) {
+                data.mirror(Mirror.FRONT_BACK);
+            }
+            if (flipZ) {
+                data.mirror(Mirror.LEFT_RIGHT);
+            }
+            return BukkitAdapter.adapt(data);
         }
     }
 
