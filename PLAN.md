@@ -103,6 +103,8 @@ References are for style, not for copying. Don't commit other people's images or
 - `/build save <name>` (admins) copies the space the build takes up, as it is in the world now, to `plugins/Builder/objects/<name>.schem`. It never replaces an existing object.
 - Each player's last 10 builds are kept in `plugins/Builder/history/`, so undo and improve work after a restart.
 - For every block it changes, the plugin remembers what was there, including the contents of chests and signs.
+- Undo and improve never remove a container that has items in it. It stays, and the player is told where. If something with its own contents was there before the build, the container has to be emptied first.
+- When builds from different players overlap, undoing the lower one leaves the newer one alone. The newer one then remembers what was below both.
 
 ## Later, only if wanted
 

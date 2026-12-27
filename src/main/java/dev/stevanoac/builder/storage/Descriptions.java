@@ -3,17 +3,12 @@ package dev.stevanoac.builder.storage;
 import dev.stevanoac.builder.design.SavedObject;
 import dev.stevanoac.builder.error.BuildException;
 import org.bukkit.configuration.ConfigurationSection;
-import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
-import org.yaml.snakeyaml.error.MarkedYAMLException;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
@@ -37,7 +32,7 @@ public final class Descriptions {
 
     /** The same objects, with their descriptions filled in. */
     synchronized Map<String, SavedObject> applyTo(Map<String, SavedObject> objects) throws BuildException {
-        YamlConfiguration yaml = read();
+        YamlConfiguration yaml = YamlFile.read(file);
         Map<String, SavedObject> described = new LinkedHashMap<>();
         objects.forEach((name, object) -> described.put(name, object.describedAs(oneLine(text(yaml.get(name))))));
         return described;
@@ -45,7 +40,7 @@ public final class Descriptions {
 
     /** Objects that still need the AI: no description, or the AI's own is about an older version of the file. */
     public synchronized Map<String, SavedObject> missing(Map<String, SavedObject> objects) throws BuildException {
-        YamlConfiguration yaml = read();
+        YamlConfiguration yaml = YamlFile.read(file);
         Map<String, SavedObject> missing = new LinkedHashMap<>();
         objects.forEach((name, object) -> {
             if (needsAi(yaml.get(name), object)) {
@@ -57,7 +52,7 @@ public final class Descriptions {
 
     /** Saves the AI's descriptions, but never over something the user wrote in the meantime. */
     public synchronized void save(Map<String, SavedObject> objects, Map<String, String> written) throws BuildException {
-        YamlConfiguration yaml = read();
+        YamlConfiguration yaml = YamlFile.read(file);
         boolean isNew = yaml.getKeys(false).isEmpty() && yaml.options().getHeader().isEmpty();
         boolean changed = false;
         for (Map.Entry<String, String> entry : written.entrySet()) {
@@ -132,26 +127,6 @@ public final class Descriptions {
         return Long.toHexString(crc.getValue());
     }
 
-    private YamlConfiguration read() throws BuildException {
-        YamlConfiguration yaml = new YamlConfiguration();
-        // Object names may contain dots.
-        yaml.options().pathSeparator('\0');
-        yaml.options().width(Integer.MAX_VALUE);
-        try {
-            // Unlike yaml.load, this refuses text that isn't UTF-8 instead of garbling it.
-            yaml.loadFromString(Files.readString(file).replaceFirst("^\uFEFF", ""));
-        } catch (NoSuchFileException e) {
-            return yaml;
-        } catch (IOException e) {
-            throw new BuildException("Couldn't read " + file.getFileName() + ": " + reason(e));
-        } catch (InvalidConfigurationException e) {
-            String line = e.getCause() instanceof MarkedYAMLException marked && marked.getProblemMark() != null
-                    ? " on line " + (marked.getProblemMark().getLine() + 1) : "";
-            throw new BuildException(file.getFileName() + " has a mistake" + line + ". Fix it, then try again.");
-        }
-        return yaml;
-    }
-
     private void write(String contents) throws BuildException {
         Path temporary = file.resolveSibling(file.getFileName() + ".tmp");
         try {
@@ -163,14 +138,7 @@ public final class Descriptions {
                 Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
             }
         } catch (IOException e) {
-            throw new BuildException("Couldn't save " + file.getFileName() + ": " + reason(e));
+            throw new BuildException("Couldn't save " + file.getFileName() + ": " + YamlFile.reason(e));
         }
-    }
-
-    private static String reason(IOException e) {
-        if (e instanceof CharacterCodingException) {
-            return "it isn't saved as UTF-8 text.";
-        }
-        return e instanceof AccessDeniedException ? "access was denied." : e.getMessage();
     }
 }

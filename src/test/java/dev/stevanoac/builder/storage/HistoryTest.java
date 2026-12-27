@@ -198,6 +198,52 @@ class HistoryTest {
         assertEquals(1, history.last(PLAYER).x());
     }
 
+    /** A row of blocks along x. Every block replaced {@code before}. */
+    private static Placed row(int from, int to, boolean improves, String before) {
+        List<Blueprint.Voxel> voxels = new ArrayList<>();
+        for (int x = from; x <= to; x++) {
+            voxels.add(new Blueprint.Voxel(x - from, 0, 0, "minecraft:stone", false, false, 0));
+        }
+        return new Placed(new UUID(5, 6), improves, new Placed.Idea("row", null),
+                new Placed.Design("{}", new Blueprint("row", voxels, 1)), from, 0, 0,
+                new ArrayList<>(java.util.Collections.nCopies(voxels.size(), before)));
+    }
+
+    @Test
+    void removingACoveredBuildHandsDownWhatWasBelowIt() {
+        UUID third = new UUID(7, 8);
+        try (History history = open()) {
+            history.push(PLAYER, row(0, 3, false, "grass"));
+            history.push(OTHER, row(2, 5, false, "first"));
+            history.push(third, row(3, 3, false, "second"));
+            assertEquals(java.util.BitSet.valueOf(new long[]{0b1100}), history.covered(PLAYER));
+            assertEquals(List.of("first", "first", "first", "first"), history.last(OTHER).before());
+            history.handDown(PLAYER);
+            history.handDown(PLAYER);
+            history.pop(PLAYER);
+            assertTrue(history.covered(third).isEmpty());
+        }
+        try (History history = open()) {
+            assertEquals(List.of("grass", "grass", "first", "first"), history.last(OTHER).before());
+            // It covers the second build, not the first.
+            assertEquals(List.of("second"), history.last(third).before());
+            assertEquals(java.util.BitSet.valueOf(new long[]{0b10}), history.covered(OTHER));
+        }
+        assertEquals(List.of(), problems);
+    }
+
+    @Test
+    void improvedVersionsCoverNothing() {
+        try (History history = open()) {
+            history.push(PLAYER, row(0, 3, false, "grass"));
+            history.push(OTHER, row(0, 3, false, "first"));
+            history.push(OTHER, row(2, 2, true, "first"));
+            assertEquals(java.util.BitSet.valueOf(new long[]{0b100}), history.covered(PLAYER));
+            assertEquals(4, history.beforeLast(OTHER).before().size());
+            assertNull(history.beforeLast(PLAYER));
+        }
+    }
+
     @Test
     void bigBuildIsQuickEnough() throws IOException {
         Placed big = build(1, 100_000);

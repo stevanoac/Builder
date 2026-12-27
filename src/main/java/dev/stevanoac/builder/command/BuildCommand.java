@@ -34,12 +34,15 @@ import dev.stevanoac.commando.annotation.Default;
 import dev.stevanoac.commando.annotation.Help;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.structure.Mirror;
 import org.bukkit.block.structure.StructureRotation;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.enginehub.linbus.stream.LinBinaryIO;
 import org.enginehub.linbus.tree.LinCompoundTag;
@@ -50,8 +53,11 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Base64;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.IntSummaryStatistics;
 import java.util.List;
 import java.util.Locale;
@@ -61,6 +67,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.BiConsumer;
+import java.util.function.IntPredicate;
 import java.util.logging.Level;
 import java.util.stream.Collectors;
 
@@ -150,7 +157,7 @@ public final class BuildCommand {
             Chat.info(player, "Still working on your last build.");
             return;
         }
-        if (target != null && history.last(id) != target) {
+        if (target != null && !isLast(id, target)) {
             Chat.info(player, "That isn't your last build anymore, so it can't be improved.");
             return;
         }
@@ -211,6 +218,12 @@ public final class BuildCommand {
                 Picture.views(target.design().blueprint().voxels(), BuildCommand::colour));
     }
 
+    /** Compares designs, because what was before a build changes when a build below it is removed. */
+    private boolean isLast(UUID id, Placed build) {
+        Placed last = history.last(id);
+        return last != null && last.design() == build.design();
+    }
+
     private void finish(UUID id, String model, Idea idea, Placed target, String feedback, Location origin,
                         BlockFace facing, Design design, Throwable error) {
         waiting.remove(id);
@@ -238,25 +251,27 @@ public final class BuildCommand {
             plugin.getLogger().info("Design finished, but the player left, so nothing was placed.");
             return;
         }
-        if (target != null && history.last(id) != target) {
+        if (target != null && !isLast(id, target)) {
             fail(player, "You removed that build while it was being improved, so nothing was placed.");
             return;
         }
         Blueprint blueprint = design.blueprint();
         try {
             long started = System.nanoTime();
+            Set<BlockVector3> left;
             if (target == null) {
-                place(id, origin.getWorld().getUID(), false, idea, design, inFrontOf(origin, facing, blueprint));
+                left = place(id, origin.getWorld().getUID(), false, idea, design, inFrontOf(origin, facing, blueprint), null, 0);
             } else {
                 // Later improvements must know about this change, or they might take it back.
                 Idea wanted = feedback.isEmpty() ? idea
                         : new Idea(idea.description() + "\nLater change: " + feedback, idea.reference());
-                place(id, target.world(), true, wanted, design, offset(target));
+                left = place(id, target.world(), true, wanted, design, offset(target), history.last(id), 0);
             }
             report(id, "Placed \"" + blueprint.name() + "\": " + blueprint.parts() + " parts, "
                     + blueprint.voxels().size() + " blocks in "
                     + (System.nanoTime() - started) / 1_000_000 + " ms");
             Chat.built(player, blueprint.name(), player.hasPermission("builder.admin"));
+            tellLeft(player, left);
         } catch (BuildException e) {
             fail(player, e.getMessage());
         } catch (WorldEditException | RuntimeException e) {
@@ -326,7 +341,12 @@ public final class BuildCommand {
         return BlockVector3.at(startX - minX, origin.getBlockY() - minY, startZ - minZ);
     }
 
-    private void place(UUID id, UUID worldId, boolean improves, Idea idea, Design design, BlockVector3 offset)
+    /**
+     * Places a design, taking away {@code replaced} first if that isn't null, and forgets the player's newest
+     * {@code forget} builds. Returns where blocks of the replaced build were left standing alone because they hold items.
+     */
+    private Set<BlockVector3> place(UUID id, UUID worldId, boolean improves, Idea idea, Design design, BlockVector3 offset,
+                                    Placed replaced, int forget)
             throws BuildException, WorldEditException {
         World world = world(worldId);
         List<Blueprint.Voxel> voxels = design.blueprint().voxels();
@@ -336,43 +356,116 @@ public final class BuildCommand {
                     + (heights.getMax() - heights.getMin() + 1) + " blocks tall.");
         }
 
-        if (improves) {
-            takeAway(history.last(id));
+        Map<BlockVector3, String> kept = Map.of();
+        Set<BlockVector3> left = Set.of();
+        if (replaced != null) {
+            Set<BlockVector3> reused = voxels.stream().map(voxel -> at(offset, voxel)).collect(Collectors.toSet());
+            kept = takeAway(id, replaced, reused);
+            left = new LinkedHashSet<>(kept.keySet());
+            left.removeAll(reused);
         }
+        Map<BlockVector3, String> beforeKept = kept;
         Map<BaseBlock, String> texts = new HashMap<>();
         List<String> before = voxels.stream()
-                .map(voxel -> texts.computeIfAbsent(world.getFullBlock(offset.add(voxel.x(), voxel.y(), voxel.z())), BuildCommand::text))
+                .map(voxel -> at(offset, voxel))
+                // Kept blocks belong to the build, so what was there before them is still what undo should bring back.
+                .map(at -> beforeKept.containsKey(at) ? beforeKept.get(at)
+                        : texts.computeIfAbsent(world.getFullBlock(at), BuildCommand::text))
                 .toList();
         Placed build = new Placed(worldId, improves, idea, design, offset.x(), offset.y(), offset.z(), before);
         // Recorded before placing, so a build that fails halfway can still be undone.
+        for (int i = 0; i < forget; i++) {
+            history.pop(id);
+        }
         history.push(id, build);
-        putBack(build);
+        putBlocks(build, kept.keySet());
+        return left;
     }
 
-    /** Places the build's blocks. */
-    private static void putBack(Placed build) throws BuildException, WorldEditException {
+    /** Places the build's blocks, except where {@code kept} blocks are. */
+    private static void putBlocks(Placed build, Set<BlockVector3> kept) throws BuildException, WorldEditException {
         Map<BlockLook, BlockState> states = new HashMap<>();
         set(build, build.design().blueprint().voxels().stream()
                 .map(voxel -> states.computeIfAbsent(
                         new BlockLook(voxel.block(), voxel.flipX(), voxel.flipZ(), voxel.turns()), BlockLook::state))
-                .toList());
+                .toList(), i -> !kept.contains(at(build, i)));
     }
 
-    /** Restores the blocks that were there before the build. */
-    private static void takeAway(Placed build) throws BuildException, WorldEditException {
-        Map<String, BaseBlock> blocks = new HashMap<>();
-        set(build, build.before().stream().map(text -> blocks.computeIfAbsent(text, BuildCommand::block)).toList());
-    }
-
-    private static void set(Placed build, List<? extends BlockStateHolder<?>> blocks) throws BuildException, WorldEditException {
-        List<Blueprint.Voxel> voxels = build.design().blueprint().voxels();
-        BlockVector3 offset = offset(build);
-        try (EditSession session = WorldEdit.getInstance().newEditSession(world(build.world()))) {
-            for (int i = 0; i < voxels.size(); i++) {
-                Blueprint.Voxel voxel = voxels.get(i);
-                session.setBlock(offset.add(voxel.x(), voxel.y(), voxel.z()), blocks.get(i));
+    /**
+     * Restores the blocks that were there before the player's last build, except under newer builds and where blocks hold
+     * items now. Returns where those are, with what was there before. {@code reused} is where the next version has blocks.
+     */
+    private Map<BlockVector3, String> takeAway(UUID id, Placed build, Set<BlockVector3> reused)
+            throws BuildException, WorldEditException {
+        BitSet covered = history.covered(id);
+        Map<BlockVector3, String> kept = holdingItems(build, covered);
+        for (Map.Entry<BlockVector3, String> entry : kept.entrySet()) {
+            // Only one of the two can be there, and the other's contents would be gone for good.
+            if (entry.getValue().contains("|") && !reused.contains(entry.getKey())) {
+                throw new BuildException("Empty the container at " + coordinates(entry.getKey())
+                        + " first. Something with its own contents was there before the build, and has to go back.");
             }
         }
+        history.handDown(id);
+        Map<String, BaseBlock> blocks = new HashMap<>();
+        set(build, build.before().stream().map(text -> blocks.computeIfAbsent(text, BuildCommand::block)).toList(),
+                i -> !covered.get(i) && !kept.containsKey(at(build, i)));
+        return kept;
+    }
+
+    /** Where the build's space has chests and the like with items in them, and what was there before the build. */
+    private static Map<BlockVector3, String> holdingItems(Placed build, BitSet covered) throws BuildException {
+        World world = world(build.world());
+        org.bukkit.World bukkit = BukkitAdapter.adapt(world);
+        Map<Material, Boolean> canHoldItems = new HashMap<>();
+        Map<BlockVector3, String> found = new LinkedHashMap<>();
+        for (int i = 0; i < build.before().size(); i++) {
+            if (covered.get(i)) {
+                continue;
+            }
+            BlockVector3 at = at(build, i);
+            Block block = bukkit.getBlockAt(at.x(), at.y(), at.z());
+            // Looking inside every block of a big build would be slow.
+            if (canHoldItems.computeIfAbsent(block.getType(),
+                    type -> type.createBlockData().createBlockState() instanceof InventoryHolder)
+                    && block.getState(false) instanceof InventoryHolder holder && !holder.getInventory().isEmpty()
+                    // The same as before means the build never got this far.
+                    && !text(world.getFullBlock(at)).equals(build.before().get(i))) {
+                found.put(at, build.before().get(i));
+            }
+        }
+        return found;
+    }
+
+    private static void tellLeft(Player player, Set<BlockVector3> left) {
+        if (!left.isEmpty()) {
+            Chat.info(player, "Left " + (left.size() == 1 ? "1 block" : left.size() + " blocks") + " in place, because of the items inside: "
+                    + left.stream().limit(5).map(BuildCommand::coordinates).collect(Collectors.joining(", "))
+                    + (left.size() > 5 ? " and more." : "."));
+        }
+    }
+
+    private static String coordinates(BlockVector3 at) {
+        return at.x() + " " + at.y() + " " + at.z();
+    }
+
+    private static void set(Placed build, List<? extends BlockStateHolder<?>> blocks, IntPredicate wanted)
+            throws BuildException, WorldEditException {
+        try (EditSession session = WorldEdit.getInstance().newEditSession(world(build.world()))) {
+            for (int i = 0; i < blocks.size(); i++) {
+                if (wanted.test(i)) {
+                    session.setBlock(at(build, i), blocks.get(i));
+                }
+            }
+        }
+    }
+
+    private static BlockVector3 at(BlockVector3 offset, Blueprint.Voxel voxel) {
+        return offset.add(voxel.x(), voxel.y(), voxel.z());
+    }
+
+    private static BlockVector3 at(Placed build, int voxel) {
+        return at(offset(build), build.design().blueprint().voxels().get(voxel));
     }
 
     private static BlockVector3 offset(Placed build) {
@@ -433,9 +526,11 @@ public final class BuildCommand {
             return;
         }
         try {
-            boolean restored = undoLast(id, build);
+            Set<BlockVector3> left = new LinkedHashSet<>();
+            boolean restored = undoLast(id, build, left);
             report(id, player.getName() + " undid " + (restored ? "their last improvement" : "their last build"));
             Chat.success(player, restored ? "Improvement removed. The version before it is back." : "Build removed.");
+            tellLeft(player, left);
         } catch (BuildException e) {
             Chat.error(player, e.getMessage());
         } catch (WorldEditException | RuntimeException e) {
@@ -444,15 +539,16 @@ public final class BuildCommand {
         }
     }
 
-    /** Returns whether an earlier version of the same build was put back. */
-    private boolean undoLast(UUID id, Placed build) throws BuildException, WorldEditException {
-        takeAway(build);
-        history.pop(id);
-        Placed earlier = history.last(id);
-        if (!build.improves() || earlier == null) {
+    /** Returns whether an earlier version of the same build was put back. Adds where blocks were left because they hold items. */
+    private boolean undoLast(UUID id, Placed build, Set<BlockVector3> left) throws BuildException, WorldEditException {
+        Placed earlier = build.improves() ? history.beforeLast(id) : null;
+        if (earlier == null) {
+            left.addAll(takeAway(id, build, Set.of()).keySet());
+            history.pop(id);
             return false;
         }
-        putBack(earlier);
+        // Placed anew, because the blocks around and below it may have changed since.
+        left.addAll(place(id, earlier.world(), earlier.improves(), earlier.idea(), earlier.design(), offset(earlier), build, 2));
         return true;
     }
 

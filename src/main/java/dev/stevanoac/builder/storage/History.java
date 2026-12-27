@@ -6,6 +6,7 @@ import com.google.gson.TypeAdapter;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 import com.google.gson.stream.JsonWriter;
+import dev.stevanoac.builder.design.Blueprint;
 
 import java.io.File;
 import java.io.IOException;
@@ -21,6 +22,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
@@ -35,6 +38,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -45,18 +49,27 @@ public final class History implements AutoCloseable {
     private static final String SUFFIX = ".json.gz";
     private static final Pattern NAME = Pattern.compile("(\\d{1,18})\\.json\\.gz(\\.broken)?");
 
-    private record Saved(long number, Placed build) {}
+    private static final class Saved {
+        final UUID player;
+        final long number;
+        Placed build;
 
-    private static final class Builds {
-        final Deque<Saved> newestFirst = new ArrayDeque<>();
-        long highest;
+        Saved(UUID player, long number, Placed build) {
+            this.player = player;
+            this.number = number;
+            this.build = build;
+        }
     }
+
+    private record Position(int x, int y, int z) {}
 
     private final Path folder;
     private final Consumer<String> problem;
     private final ExecutorService disk = Executors.newSingleThreadExecutor();
     // shortcut: every player's builds are loaded at startup. Load them when a player joins if a big server needs less memory.
-    private final Map<UUID, Builds> players = new HashMap<>();
+    private final Map<UUID, Deque<Saved>> players = new HashMap<>();
+    /** Shared by all players, so a higher number always means a newer build. Older files counted per player, so between players their order is a guess. */
+    private long highest;
     private final CompletableFuture<Void> loading;
 
     /** Starts reading the folder in the background. problem may be called from any thread. */
@@ -69,19 +82,98 @@ public final class History implements AutoCloseable {
     /** The player's newest build, or null. */
     public Placed last(UUID player) {
         loading.join();
-        Builds builds = players.get(player);
-        Saved saved = builds == null ? null : builds.newestFirst.peekFirst();
-        return saved == null ? null : saved.build();
+        Saved saved = newest(player);
+        return saved == null ? null : saved.build;
+    }
+
+    /** The build the player made before their newest one, or null. */
+    public Placed beforeLast(UUID player) {
+        loading.join();
+        Deque<Saved> newestFirst = players.get(player);
+        return newestFirst == null ? null : newestFirst.stream().skip(1).findFirst().map(saved -> saved.build).orElse(null);
+    }
+
+    private Saved newest(UUID player) {
+        Deque<Saved> newestFirst = players.get(player);
+        return newestFirst == null ? null : newestFirst.peekFirst();
+    }
+
+    /** Which blocks of the player's newest build are under someone else's newer build, as indexes of its voxels. */
+    public BitSet covered(UUID player) {
+        return cover(player, false);
+    }
+
+    /** Makes the builds on top of the player's newest one remember what was below it, so it can be removed from under them. */
+    public void handDown(UUID player) {
+        cover(player, true);
+    }
+
+    private BitSet cover(UUID player, boolean handDown) {
+        loading.join();
+        BitSet covered = new BitSet();
+        Saved below = newest(player);
+        if (below == null) {
+            return covered;
+        }
+        List<Saved> above = players.values().stream().flatMap(History::standing)
+                .filter(saved -> saved.number > below.number && saved.build.world().equals(below.build.world()))
+                .sorted(Comparator.comparingLong(saved -> saved.number)).toList();
+        if (above.isEmpty()) {
+            return covered;
+        }
+        List<Blueprint.Voxel> voxels = below.build.design().blueprint().voxels();
+        Map<Position, Integer> indexes = new HashMap<>();
+        for (int i = 0; i < voxels.size(); i++) {
+            indexes.put(position(below.build, voxels.get(i)), i);
+        }
+        for (Saved saved : above) {
+            List<Blueprint.Voxel> covering = saved.build.design().blueprint().voxels();
+            List<String> before = new ArrayList<>(saved.build.before());
+            boolean changed = false;
+            for (int i = 0; i < covering.size(); i++) {
+                Integer index = indexes.get(position(saved.build, covering.get(i)));
+                // Only the lowest build on top saw this block. The ones above it saw that build.
+                if (index != null && !covered.get(index)) {
+                    covered.set(index);
+                    before.set(i, below.build.before().get(index));
+                    changed = true;
+                }
+            }
+            if (handDown && changed) {
+                Placed old = saved.build;
+                Placed build = new Placed(old.world(), old.improves(), old.idea(), old.design(), old.x(), old.y(), old.z(), before);
+                saved.build = build;
+                queue(() -> write(file(saved.player, saved.number), build));
+            }
+        }
+        return covered;
+    }
+
+    /** The builds that are in the world, leaving out versions that were improved. */
+    private static Stream<Saved> standing(Deque<Saved> newestFirst) {
+        List<Saved> standing = new ArrayList<>();
+        boolean replaced = false;
+        for (Saved saved : newestFirst) {
+            if (!replaced) {
+                standing.add(saved);
+            }
+            replaced = saved.build.improves();
+        }
+        return standing.stream();
+    }
+
+    private static Position position(Placed build, Blueprint.Voxel voxel) {
+        return new Position(build.x() + voxel.x(), build.y() + voxel.y(), build.z() + voxel.z());
     }
 
     public void push(UUID player, Placed build) {
         loading.join();
-        Builds builds = players.computeIfAbsent(player, id -> new Builds());
-        long number = ++builds.highest;
-        builds.newestFirst.addFirst(new Saved(number, build));
+        Deque<Saved> newestFirst = players.computeIfAbsent(player, id -> new ArrayDeque<>());
+        long number = ++highest;
+        newestFirst.addFirst(new Saved(player, number, build));
         queue(() -> write(file(player, number), build));
-        if (builds.newestFirst.size() > LIMIT) {
-            long oldest = builds.newestFirst.removeLast().number();
+        if (newestFirst.size() > LIMIT) {
+            long oldest = newestFirst.removeLast().number;
             queue(() -> delete(file(player, oldest)));
         }
     }
@@ -89,10 +181,10 @@ public final class History implements AutoCloseable {
     /** Forgets the newest build. */
     public void pop(UUID player) {
         loading.join();
-        Builds builds = players.get(player);
-        Saved saved = builds == null ? null : builds.newestFirst.pollFirst();
+        Deque<Saved> newestFirst = players.get(player);
+        Saved saved = newestFirst == null ? null : newestFirst.pollFirst();
         if (saved != null) {
-            queue(() -> delete(file(player, saved.number())));
+            queue(() -> delete(file(player, saved.number)));
         }
     }
 
@@ -144,7 +236,7 @@ public final class History implements AutoCloseable {
     }
 
     private void load(UUID player, Path directory) {
-        Builds builds = new Builds();
+        Deque<Saved> newestFirst = new ArrayDeque<>();
         TreeMap<Long, Path> files = new TreeMap<>();
         try (DirectoryStream<Path> found = Files.newDirectoryStream(directory)) {
             for (Path file : found) {
@@ -155,7 +247,7 @@ public final class History implements AutoCloseable {
                 } else if (matcher.matches()) {
                     long number = Long.parseLong(matcher.group(1));
                     // Broken files count too, so their numbers aren't used again.
-                    builds.highest = Math.max(builds.highest, number);
+                    highest = Math.max(highest, number);
                     if (matcher.group(2) == null) {
                         files.put(number, file);
                     }
@@ -183,13 +275,13 @@ public final class History implements AutoCloseable {
                     setAside(broken);
                 }
             }
-            builds.newestFirst.addFirst(new Saved(number, build));
-            if (builds.newestFirst.size() > LIMIT) {
-                delete(file(player, builds.newestFirst.removeLast().number()));
+            newestFirst.addFirst(new Saved(player, number, build));
+            if (newestFirst.size() > LIMIT) {
+                delete(file(player, newestFirst.removeLast().number));
             }
         });
         setAside(broken);
-        players.put(player, builds);
+        players.put(player, newestFirst);
     }
 
     private void setAside(List<Path> broken) {

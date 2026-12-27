@@ -16,22 +16,27 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 
 /** Asks Gemini for a design. API reference: https://aistudio.google.com/api-reference/interactions */
 public final class Gemini implements Provider {
 
     private static final URI ENDPOINT = URI.create("https://generativelanguage.googleapis.com/v1beta/interactions");
 
+    /** Looks up the API key. */
+    @FunctionalInterface
+    public interface Key {
+        String get() throws BuildException;
+    }
+
     private final ModelStream stream;
-    private final Supplier<String> key;
+    private final Key key;
     private final URI endpoint;
 
-    public Gemini(ModelStream stream, Supplier<String> key) {
+    public Gemini(ModelStream stream, Key key) {
         this(stream, key, ENDPOINT);
     }
 
-    Gemini(ModelStream stream, Supplier<String> key, URI endpoint) {
+    Gemini(ModelStream stream, Key key, URI endpoint) {
         this.stream = stream;
         this.key = key;
         this.endpoint = endpoint;

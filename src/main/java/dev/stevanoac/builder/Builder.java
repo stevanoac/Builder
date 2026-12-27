@@ -15,8 +15,8 @@ import dev.stevanoac.builder.storage.Descriptions;
 import dev.stevanoac.builder.storage.History;
 import dev.stevanoac.builder.storage.ObjectFolder;
 import dev.stevanoac.builder.storage.ReferenceFolder;
+import dev.stevanoac.builder.storage.YamlFile;
 import dev.stevanoac.commando.Commando;
-import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
@@ -44,7 +44,7 @@ public final class Builder extends JavaPlugin {
         login = new ChatGptLogin(getDataFolder().toPath().resolve("chatgpt.json"));
         ChatGpt chatGpt = new ChatGpt(stream, login);
         // Read for every build, so a new key works without a restart.
-        Gemini gemini = new Gemini(stream, () -> YamlConfiguration.loadConfiguration(keys).getString("google", "").trim());
+        Gemini gemini = new Gemini(stream, () -> YamlFile.read(keys.toPath()).getString("google", "").trim());
         Models models = new Models(this, gemini, chatGpt);
         File objectFolder = new File(getDataFolder(), "objects");
         objectFolder.mkdirs();
