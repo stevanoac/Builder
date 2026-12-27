@@ -18,11 +18,11 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 
-/** The user's own .schem files, which the AI may place in its designs. */
+/** The user's own .schem and older .schematic files, which the AI may place in its designs. */
 final class ObjectFolder {
 
     // shortcut: every file is read again for each build. Cache by date if a large folder makes builds slow to start.
-    private static final int MAX_FILES = 50;
+    private static final int MAX_FILES = 100;
     private static final long MAX_BYTES = 5_000_000;
 
     private final File folder;
@@ -34,7 +34,7 @@ final class ObjectFolder {
     /** Reads every file. Slow, so never call it on the main thread. Files that can't be used are explained to {@code problem}. */
     Map<String, SavedObject> load(int maxSize, Consumer<String> problem) {
         Map<String, SavedObject> objects = new TreeMap<>();
-        File[] files = folder.listFiles((dir, name) -> name.toLowerCase(Locale.ROOT).endsWith(".schem"));
+        File[] files = folder.listFiles((dir, name) -> name.toLowerCase(Locale.ROOT).matches(".+\\.schem(atic)?"));
         if (files == null) {
             return objects;
         }
@@ -43,9 +43,11 @@ final class ObjectFolder {
             problem.accept("Only the first " + MAX_FILES + " objects are used. There are " + files.length + " in the folder.");
         }
         for (File file : Arrays.asList(files).subList(0, Math.min(files.length, MAX_FILES))) {
-            String name = file.getName().substring(0, file.getName().length() - ".schem".length()).toLowerCase(Locale.ROOT);
+            String fullName = file.getName().toLowerCase(Locale.ROOT);
+            String name = fullName.substring(0, fullName.lastIndexOf('.'));
             try {
-                objects.put(name, read(file, maxSize));
+                // The same name in both formats: the second keeps its ending.
+                objects.put(objects.containsKey(name) ? fullName : name, read(file, maxSize));
             } catch (IOException | RuntimeException e) {
                 problem.accept("Skipped object " + file.getName() + ": " + e.getMessage());
             }

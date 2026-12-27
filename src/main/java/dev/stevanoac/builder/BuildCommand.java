@@ -154,6 +154,7 @@ final class BuildCommand {
             long started = System.nanoTime();
             place(id, blueprint, origin, facing);
             report(id, "Placed \"" + blueprint.name() + "\": " + blueprint.parts() + " parts, "
+                    + blueprint.voxels().size() + " blocks in "
                     + (System.nanoTime() - started) / 1_000_000 + " ms");
             Chat.built(player, blueprint.name());
         } catch (BuildException e) {

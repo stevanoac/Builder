@@ -87,11 +87,11 @@ final class Chat {
         to.sendMessage(Component.empty());
         to.sendMessage(Component.text("Objects", ACCENT, TextDecoration.BOLD));
         if (objects.isEmpty()) {
-            to.sendMessage(Component.text("None yet. Put .schem files in plugins/Builder/objects.", NamedTextColor.GRAY));
+            to.sendMessage(Component.text("None yet. Put .schem or .schematic files in plugins/Builder/objects.", NamedTextColor.GRAY));
         }
         objects.forEach((name, object) -> to.sendMessage(Component.text()
                 .append(Component.text(name, NamedTextColor.WHITE))
-                .append(Component.text("  " + object.sizeX() + "x" + object.sizeY() + "x" + object.sizeZ(), NamedTextColor.GRAY))
+                .append(Component.text("  " + object.summary(), NamedTextColor.GRAY))
                 .clickEvent(ClickEvent.suggestCommand("/build a small scene with my " + name))
                 .hoverEvent(Component.text("Click to use it in a build"))));
         to.sendMessage(Component.empty());

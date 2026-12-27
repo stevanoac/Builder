@@ -104,11 +104,12 @@ final class Prompt {
         if (objects.isEmpty()) {
             return "not available, so never use it.";
         }
-        return "a finished model made by the user. Use one when it fits. Put only its name in \"blocks\". Corner 1 is its\n"
-                + "  lowest corner, and its front faces \"direction\" (south if you use \"up\"). Names and sizes (x, y, z): "
+        return "a finished model made by the user. When one fits, prefer it over the generated shapes, and vary between\n"
+                + "  similar ones. Put only its name in \"blocks\". Corner 1 is its lowest corner, and its front faces \"direction\"\n"
+                + "  (south if you use \"up\"). Names may be unclear, so judge by the size (x, y, z) and main blocks:\n"
                 + objects.entrySet().stream()
-                .map(e -> "\"" + e.getKey() + "\" " + e.getValue().sizeX() + "x" + e.getValue().sizeY() + "x" + e.getValue().sizeZ())
-                .collect(Collectors.joining(", ")) + ".";
+                .map(e -> "  \"" + e.getKey() + "\": " + e.getValue().summary())
+                .collect(Collectors.joining("\n"));
     }
 
     /** A fresh copy, so a provider may change it. */
