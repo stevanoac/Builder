@@ -1,0 +1,3 @@
+# Your private API keys. Never share this file or upload it anywhere.
+# Get a free Gemini key at https://aistudio.google.com/apikey and paste it between the quotes.
+google: ""

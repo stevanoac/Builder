@@ -4,6 +4,12 @@ version: '${version}'
 main: dev.stevanoac.builder.Builder
 api-version: '26.3'
 load: POSTWORLD
+depend: [ WorldEdit ]
+
+permissions:
+  builder.build:
+    description: Use /build
+    default: op
 
 authors: [ stevanoac ]
 website: https://stevanoac.dev/

@@ -1,0 +1,10 @@
+# Changes here apply to the next /build. No restart needed.
+
+# Free Gemini models worth trying: gemini-3.8-flash, gemini-4-hydrogen
+model: gemini-3.8-flash
+
+# Largest build allowed, in blocks along each side (up to 256).
+max-size: 64
+
+# Most blocks one build may place.
+max-blocks: 100000

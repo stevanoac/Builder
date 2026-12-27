@@ -30,6 +30,7 @@ Never reuse Claude or Google subscription login tokens inside the plugin: both f
 
 - **Paper 26.3**, **Java 25**, Maven, running on a local PC.
 - **WorldEdit** for placing, undo and `.schem` files. FastAsyncWorldEdit should drop in if arenas get large.
+- **[Commando](https://github.com/stevanoac/Commando)** v1.0.4 for commands, bundled into the plugin.
 - **Private** GitHub repo. Because WorldEdit is GPL-3.0, use GPL-3.0 if it goes public.
 
 ## How a build works
