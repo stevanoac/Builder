@@ -8,6 +8,7 @@ import dev.stevanoac.builder.ai.provider.Gemini;
 import dev.stevanoac.builder.ai.provider.ModelStream;
 import dev.stevanoac.builder.command.BuildCommand;
 import dev.stevanoac.builder.command.BuilderCommand;
+import dev.stevanoac.builder.command.Debug;
 import dev.stevanoac.builder.command.ModelName;
 import dev.stevanoac.builder.command.ReferenceName;
 import dev.stevanoac.builder.error.BuildException;
@@ -23,9 +24,6 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.io.File;
 import java.io.IOException;
 import java.time.Duration;
-import java.util.HashSet;
-import java.util.Set;
-import java.util.UUID;
 
 public final class Builder extends JavaPlugin {
 
@@ -57,13 +55,13 @@ public final class Builder extends JavaPlugin {
         ReferenceFolder references = new ReferenceFolder(referenceFolder);
         history = new History(new File(getDataFolder(), "history"), getLogger()::warning);
         Usage usage = new Usage(new File(getDataFolder(), "usage.yml"));
-        Set<UUID> debugging = new HashSet<>();
-        build = new BuildCommand(this, models, designer, objects, references, history, usage, debugging);
+        Debug debug = new Debug(this);
+        build = new BuildCommand(this, models, designer, objects, references, history, usage, debug);
         new Commando(this)
                 .registerAdapter(ModelName.class, new ModelName.Adapter(models::all))
                 .registerAdapter(ReferenceName.class, new ReferenceName.Adapter(references))
                 .register(build,
-                        new BuilderCommand(this, models, designer, objects, descriptions, references, login, gemini, chatGpt, usage, debugging));
+                        new BuilderCommand(this, models, designer, objects, descriptions, references, login, gemini, chatGpt, usage, debug));
 
         if (login.signedIn()) {
             Thread.startVirtualThread(() -> {

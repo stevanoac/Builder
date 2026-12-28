@@ -91,15 +91,46 @@ public final class Chat {
                 .append(Component.text("%d:%02d".formatted(seconds / 60, seconds % 60), CHANGE)));
     }
 
-    public static void designing(Audience to, String before, String model, String after) {
+    /** The messages at the start of a design, to be sent one by one. {@code style} is a reference folder, or null. */
+    public static List<Component> designing(String before, String model, String prompt, String style) {
+        var asked = Component.text().append(Component.text("Prompt: ", AI)).append(Component.text(prompt, NamedTextColor.WHITE));
+        if (style != null) {
+            asked.appendNewline().append(Component.text("Style: ", AI)).append(Component.text(style, NamedTextColor.WHITE));
+        }
+        return List.of(
+                Component.text().appendNewline()
+                        .append(Component.text("● ", AI))
+                        .append(Component.text(before, NamedTextColor.WHITE))
+                        .append(model(model, AI)).build(),
+                asked.build(),
+                Component.text("This can take a few minutes.", NamedTextColor.GRAY, TextDecoration.ITALIC),
+                button("Cancel", STOP, ClickEvent.runCommand("/build cancel"), "Stop designing this"));
+    }
+
+    /** A design that waits for a place. */
+    public static void outline(Audience to, String message, String size) {
         to.sendMessage(Component.empty());
         to.sendMessage(Component.text()
-                .append(Component.text("● ", AI))
-                .append(Component.text(before, NamedTextColor.WHITE))
-                .append(model(model, AI))
-                .append(Component.text(after, NamedTextColor.WHITE))
+                .append(Component.text("● ", INFO))
+                .append(Component.text(message, NamedTextColor.WHITE))
                 .appendNewline()
-                .append(button("Cancel", STOP, ClickEvent.runCommand("/build cancel"), "Stop designing this")));
+                .append(Component.text("Size: ", INFO)).append(Component.text(size, NamedTextColor.WHITE))
+                .appendNewline()
+                .append(button("Place", GO, ClickEvent.runCommand("/build --place"), "Build it where the box is"))
+                .append(Component.space())
+                .append(button("Move here", CHANGE, ClickEvent.runCommand("/build --move"), "Moves the box in front of you"))
+                .append(Component.space())
+                .append(button("Discard", STOP, ClickEvent.runCommand("/build --discard"), "Throws this design away")));
+    }
+
+    public static void undone(Audience to, String message) {
+        success(to, message);
+        to.sendMessage(button("Redo", GO, ClickEvent.runCommand("/build redo"), "Bring it back. Doesn't use the AI."));
+    }
+
+    public static void redone(Audience to, String name) {
+        success(to, "\"" + name + "\" is back.");
+        to.sendMessage(button("Undo", STOP, ClickEvent.runCommand("/build undo"), "Remove your last build"));
     }
 
     /** Ways to go on with a build that is over the limit. {@code raise} is 0 if raising the limit isn't possible. */
@@ -169,10 +200,12 @@ public final class Chat {
         command(to, "/build --ref <folder> <description>", AI, "Copy a style", ClickEvent.suggestCommand("/build --ref "));
         command(to, "/build improve <what to change>", AI, "Fix or change your last build", ClickEvent.suggestCommand("/build improve "));
         command(to, "/build cancel", STOP, "Stop the design being made", ClickEvent.runCommand("/build cancel"));
-        heading(to, "Your last build", CHANGE);
+        heading(to, "Your builds", CHANGE);
+        command(to, "/build history", INFO, "Go to a build, or build it again", ClickEvent.runCommand("/build history"));
         command(to, "/build --blocks", CHANGE, "Change blocks the AI got wrong", ClickEvent.runCommand("/build --blocks"));
-        command(to, "/build undo", STOP, "Remove it", ClickEvent.runCommand("/build undo"));
-        command(to, "/build save <name>", GO, "Keep it as an object", ClickEvent.suggestCommand("/build save "));
+        command(to, "/build undo", STOP, "Remove your last build", ClickEvent.runCommand("/build undo"));
+        command(to, "/build redo", GO, "Bring it back", ClickEvent.runCommand("/build redo"));
+        command(to, "/build save <name>", GO, "Keep your last build as an object", ClickEvent.suggestCommand("/build save "));
         heading(to, "Setup", INFO);
         command(to, "/builder settings", CHANGE, "Model, limits, debug and connections", ClickEvent.runCommand("/builder settings"));
         command(to, "/builder objects", INFO, "List your own objects", ClickEvent.runCommand("/builder objects"));

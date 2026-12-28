@@ -70,10 +70,10 @@ Each phase ends in something that works and is pushed to GitHub.
 | 5.1.1. Sign-in fix | A clear message when `chatgpt.json` belongs to another Windows account | ChatGPT works again after the PC reset |
 | 5.2. Missing blocks | Wrong block names fixed or replaced, and a menu to swap the replacements, without the AI | A design that uses `chain` or a made-up block still gets built |
 | 5.3. Settings | A settings window with connections, model, limits and debug | Done |
-| 5.3.1. Colours and live progress | Progress above the hotbar with more detail, a colour for each kind of action, a list of models, settings as a chest | Cancel no longer looks like every other button |
-| 5.3.2. Clearer menus | Space between chat messages, the same layout for every menu item, both services in their own colours | Every menu item reads the same way |
-| 5.3.3. About | An About item with the plugin, your files, and all-time AI usage with tokens in and out | It shows the most used model after a few builds |
-| 5.4. Your builds | Outline before placing, history window, redo, building again elsewhere | A past build can be placed again without the AI |
+| 5.3.1. Colours and live progress | Progress above the hotbar with more detail, a colour for each kind of action, a list of models, settings as a chest | Done |
+| 5.3.2. Clearer menus | Space between chat messages, the same layout for every menu item, both services in their own colours | Done |
+| 5.3.3. About | An About item with the plugin, your files, and all-time AI usage with tokens in and out | Done |
+| 5.4. Your builds | Outline before placing, history window, redo, building again elsewhere, debug that stays on, opening messages one by one | A past build can be placed again without the AI |
 | 6. Release (v1.0) | Claude, README, setup steps | Someone else could install it |
 
 Phase 4a is the real test of quality. If improved builds are still weak, change the approach before adding more. Claude can move earlier once the API credit is claimed, since it only needs a key.
@@ -152,7 +152,11 @@ Before this, one wrong block name threw away the whole design. The case seen so 
 - **Outline:** a finished design first shows as a particle box, with [Place], [Move here] and [Discard]. Can be turned off in settings.
 - **History:** a window with the last 10 builds: description, model, date and size, with [Teleport] and [Build again here]. Builds from before this phase have no model saved.
 - **Redo:** `/build redo` brings back the build that was just undone, without the AI, until something else is built.
-- Undo still only removes the newest build.
+- Undo still only removes the newest build. Redo works through several undos in reverse order, but not after a restart.
+- **Waiting designs** are kept in the history folder, so leaving or a restart doesn't lose them. The player hears about it when they join.
+- **One at a time:** a design that waits for its place blocks new ones, so none is lost by accident. Improvements skip the outline, because their place is fixed.
+- **Debug** is kept with the player, so it stays on after rejoining and restarts.
+- **Opening messages:** model, prompt, a note and [Cancel] arrive half a second apart. Debug lines wait until they are done.
 
 ## Later, only if wanted
 

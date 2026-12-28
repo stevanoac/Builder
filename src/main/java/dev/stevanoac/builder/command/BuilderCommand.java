@@ -26,8 +26,6 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
@@ -48,11 +46,11 @@ public final class BuilderCommand {
     private final ChatGptLogin login;
     private final ChatGpt chatGpt;
     private final Usage usage;
-    private final Set<UUID> debugging;
+    private final Debug debug;
     private final SettingsWindow settings;
 
     public BuilderCommand(JavaPlugin plugin, Models models, Designer designer, ObjectFolder objects, Descriptions descriptions,
-                   ReferenceFolder references, ChatGptLogin login, Gemini gemini, ChatGpt chatGpt, Usage usage, Set<UUID> debugging) {
+                   ReferenceFolder references, ChatGptLogin login, Gemini gemini, ChatGpt chatGpt, Usage usage, Debug debug) {
         this.plugin = plugin;
         this.models = models;
         this.designer = designer;
@@ -61,8 +59,8 @@ public final class BuilderCommand {
         this.login = login;
         this.chatGpt = chatGpt;
         this.usage = usage;
-        this.debugging = debugging;
-        settings = new SettingsWindow(plugin, models, gemini, chatGpt, usage, objects, references, debugging, this::login, this::logout);
+        this.debug = debug;
+        settings = new SettingsWindow(plugin, models, gemini, chatGpt, usage, objects, references, debug, this::login, this::logout);
     }
 
     @Default(console = true)
@@ -269,13 +267,8 @@ public final class BuilderCommand {
 
     @Command(name = "debug", description = "Toggle build progress messages")
     public void debug(Player player) {
-        UUID id = player.getUniqueId();
-        if (debugging.remove(id)) {
-            Chat.info(player, "Debug off.");
-        } else {
-            debugging.add(id);
-            Chat.info(player, "Debug on: build progress will show in your chat.");
-        }
+        debug.set(player, !debug.on(player));
+        Chat.info(player, debug.on(player) ? "Debug on: build progress will show in your chat, also after a restart." : "Debug off.");
     }
 
     private interface Task {

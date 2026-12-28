@@ -47,7 +47,11 @@ import org.bukkit.block.data.BlockData;
 import org.bukkit.block.structure.Mirror;
 import org.bukkit.block.structure.StructureRotation;
 import org.bukkit.command.CommandSender;
+import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.enginehub.linbus.stream.LinBinaryIO;
@@ -61,12 +65,13 @@ import java.io.UncheckedIOException;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.BitSet;
+import java.util.ArrayDeque;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
-import java.util.IntSummaryStatistics;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -79,10 +84,11 @@ import java.util.function.BiConsumer;
 import java.util.function.IntPredicate;
 import java.util.logging.Level;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
-/** /build &lt;description&gt;, --ref, --blocks, improve, cancel, undo, save and retry. Everything here runs on the main thread; only the web request doesn't. */
+/** /build &lt;description&gt;, --ref, --blocks, improve, cancel, undo, redo, history, save and retry. Everything here runs on the main thread; only the web request doesn't. */
 @Command(name = "build", permission = "builder.build", description = "Design and place a build with AI")
-public final class BuildCommand {
+public final class BuildCommand implements Listener {
 
     private static final int GAP = 3;
     /** The highest max-size allowed. */
@@ -91,12 +97,15 @@ public final class BuildCommand {
     /** A request that was stopped because it needs {@code size} blocks along a side. */
     private record Oversized(String model, Idea idea, Placed target, String feedback, int size) {}
 
+    /** {@code left} is where undo left blocks because of the items inside. */
+    private record Undone(Placed build, Set<BlockVector3> left) {}
+
     private final JavaPlugin plugin;
     private final Models models;
     private final Designer designer;
     private final ObjectFolder objects;
     private final ReferenceFolder references;
-    private final Set<UUID> debugging;
+    private final Debug debugging;
     private final Usage usage;
     private final Map<UUID, Job> jobs = new HashMap<>();
     private final Map<UUID, Oversized> oversized = new HashMap<>();
@@ -104,9 +113,14 @@ public final class BuildCommand {
     private final History history;
     private final BlockNames names;
     private final BlockMenu menu;
+    private final HistoryMenu historyMenu;
+    /** Finished designs that wait for the player to choose their place. */
+    private final Map<UUID, Outline> outlines = new HashMap<>();
+    /** What /build redo brings back, last undone first. */
+    private final Map<UUID, Deque<Undone>> undone = new HashMap<>();
 
     public BuildCommand(JavaPlugin plugin, Models models, Designer designer, ObjectFolder objects, ReferenceFolder references,
-                 History history, Usage usage, Set<UUID> debugging) {
+                 History history, Usage usage, Debug debugging) {
         this.plugin = plugin;
         this.models = models;
         this.designer = designer;
@@ -123,6 +137,10 @@ public final class BuildCommand {
                         .thenComparing(type -> type.name().length()).thenComparing(Material::name))
                 .map(type -> type.getKey().getKey()).toList(), BuildCommand::isRealBlock);
         menu = new BlockMenu(plugin, names, history::last, this::swap);
+        historyMenu = new HistoryMenu(history::all, this::buildAgain);
+        Bukkit.getPluginManager().registerEvents(this, plugin);
+        // For a reload while players are online. Later, because the plugin isn't enabled yet.
+        Bukkit.getScheduler().runTask(plugin, () -> Bukkit.getOnlinePlayers().forEach(this::remind));
         Bukkit.getPluginManager().registerEvents(new ChestWindow.Clicks(plugin), plugin);
     }
 
@@ -171,6 +189,12 @@ public final class BuildCommand {
     @Command(name = "cancel", description = "Stop the design being made")
     public void cancel(Player player) {
         Job job = jobs.remove(player.getUniqueId());
+        Outline waiting = outlines.get(player.getUniqueId());
+        if (job == null && waiting != null) {
+            // The click may be on the button from before the design was finished, so this doesn't throw it away.
+            tellWaiting(player, waiting, "is already designed. Place or discard it.");
+            return;
+        }
         if (job == null) {
             Chat.info(player, "Nothing to cancel.");
             return;
@@ -229,8 +253,8 @@ public final class BuildCommand {
         }
         Placed old = history.last(id);
         Blueprint blueprint = old.design().blueprint().replace(wanted, block, names);
-        Placed build = new Placed(old.world(), old.improves(), old.idea(), new Design(old.design().json(), blueprint),
-                old.x(), old.y(), old.z(), old.before());
+        Placed build = new Placed(old.world(), old.improves(), old.idea(), new Design(old.design().json(), blueprint, old.design().model()),
+                old.x(), old.y(), old.z(), old.before(), old.placed());
         try {
             World world = world(build.world());
             List<BlockState> was = states(old), now = states(build);
@@ -269,12 +293,17 @@ public final class BuildCommand {
     public void close() {
         ChestWindow.closeAll();
         jobs.values().forEach(Job::end);
+        outlines.values().forEach(Outline::end);
     }
 
     /** From config.yml, which is read again so edits work without a restart. */
     private int maxSize() {
         plugin.reloadConfig();
         return Math.clamp(plugin.getConfig().getInt("max-size", 64), 1, LARGEST);
+    }
+
+    static boolean outlines(FileConfiguration config) {
+        return config.getBoolean("outline", true);
     }
 
     private void offerSize(Player player, Oversized build, int limit) {
@@ -293,14 +322,31 @@ public final class BuildCommand {
         request.accept(player, model.id());
     }
 
+    /** Whether the player has to finish something else first. Tells them what. */
+    private boolean busy(Player player) {
+        if (jobs.containsKey(player.getUniqueId())) {
+            Chat.info(player, "Still working on your last build. Stop it with /build cancel.");
+            return true;
+        }
+        Outline waiting = outlines.get(player.getUniqueId());
+        if (waiting != null) {
+            tellWaiting(player, waiting, "still waits for you. Place or discard it first.");
+        }
+        return waiting != null;
+    }
+
+    private static void tellWaiting(Player player, Outline outline, String message) {
+        Blueprint blueprint = outline.build.design().blueprint();
+        Chat.outline(player, "\"" + blueprint.name() + "\" " + message, blueprint.bounds().size());
+    }
+
     /**
      * Designs something new, or a better version of {@code improved} if that isn't null. {@code sizeAgreed} means the player
      * already chose what to do about a size over the limit.
      */
     private void design(Player player, String model, Idea idea, Placed improved, String feedback, boolean sizeAgreed) {
         UUID id = player.getUniqueId();
-        if (jobs.containsKey(id)) {
-            Chat.info(player, "Still working on your last build. Stop it with /build cancel.");
+        if (busy(player)) {
             return;
         }
         if (improved != null && !isLast(id, improved)) {
@@ -338,9 +384,12 @@ public final class BuildCommand {
         Job job = new Job(plugin, id, model);
         jobs.put(id, job);
         lastRequest.put(id, (who, other) -> design(who, other, idea, target, feedback, true));
-        Chat.designing(player, target == null ? "Designing with " : "Improving \"" + target.design().blueprint().name() + "\" with ", model,
-                (idea.reference() == null ? "" : ", in the style of \"" + idea.reference() + "\"") + ". This can take a few minutes.");
-        report(id, player.getName() + " asked " + model + (target == null ? " for: " + idea.description()
+        String prompt = target == null ? idea.description() : feedback.isEmpty() ? "find and fix mistakes" : feedback;
+        job.introduce(Chat.designing(target == null ? "Designing with " : "Improving \"" + target.design().blueprint().name() + "\" with ",
+                // Anything after the first line was added by the plugin.
+                model, prompt.lines().findFirst().orElse(""), idea.reference()));
+        // Not for debug, because the messages above already show it.
+        plugin.getLogger().info(player.getName() + " asked " + model + (target == null ? " for: " + idea.description()
                 : " to improve \"" + target.design().blueprint().name() + "\": " + (feedback.isEmpty() ? "find mistakes" : feedback))
                 + (idea.reference() == null ? "" : ", with references from " + idea.reference()));
 
@@ -354,7 +403,7 @@ public final class BuildCommand {
                         .thenApply(answer -> {
                             job.step(Progress.Step.CHECKING, "");
                             try {
-                                return new Design(answer, Blueprint.parse(answer, maxSize, maxBlocks, saved, names));
+                                return new Design(answer, Blueprint.parse(answer, maxSize, maxBlocks, saved, names), model);
                             } catch (BuildException e) {
                                 throw new CompletionException(e);
                             }
@@ -397,7 +446,7 @@ public final class BuildCommand {
                 report(id, usage.add(model, in, out));
                 onMainThread(() -> {
                     Player player = Bukkit.getPlayer(id);
-                    if (player != null && debugging.contains(id)) {
+                    if (player != null && debugging.on(player)) {
                         Chat.usagePage(player, Models.isChatGpt(model));
                     }
                 });
@@ -462,25 +511,132 @@ public final class BuildCommand {
             return;
         }
         if (player == null) {
-            plugin.getLogger().info("Design finished, but the player left, so nothing was placed.");
+            if (target == null) {
+                waitForPlace(id, inFrontOf(origin, facing, idea, design));
+            }
+            plugin.getLogger().info("Design finished, but the player left, so " + (target == null ? "it waits for them." : "nothing was placed."));
             return;
         }
         if (target != null && !isLast(id, target)) {
             fail(player, "You removed that build while it was being improved, so nothing was placed.");
             return;
         }
-        Blueprint blueprint = design.blueprint();
+        if (target == null) {
+            offer(player, inFrontOf(origin, facing, idea, design));
+        } else {
+            // Later improvements must know about this change, or they might take it back.
+            Idea wanted = feedback.isEmpty() ? idea
+                    : new Idea(idea.description() + "\nLater change: " + feedback, idea.reference());
+            placeNow(player, new Placed(target.world(), true, wanted, design, target.x(), target.y(), target.z(), List.of(),
+                    System.currentTimeMillis()), history.last(id));
+        }
+    }
+
+    /** Shows where a new build would go, or places it right away if outlines are off. */
+    private void offer(Player player, Placed build) {
+        plugin.reloadConfig();
+        if (!outlines(plugin.getConfig())) {
+            placeNow(player, build, null);
+            return;
+        }
+        Outline outline = waitForPlace(player.getUniqueId(), build);
+        report(player.getUniqueId(), "Waiting for " + player.getName() + " to place \"" + build.design().blueprint().name() + "\"");
+        tellWaiting(player, outline, "is ready. The box shows where it goes.");
+    }
+
+    private Outline waitForPlace(UUID id, Placed build) {
+        Outline outline = new Outline(plugin, id, build);
+        Outline old = outlines.put(id, outline);
+        if (old != null) {
+            old.end();
+        }
+        history.setWaiting(id, build);
+        return outline;
+    }
+
+    private void stopWaiting(UUID id) {
+        outlines.remove(id).end();
+        history.setWaiting(id, null);
+    }
+
+    @EventHandler
+    public void onJoin(PlayerJoinEvent event) {
+        // A little later, so it isn't lost between the other messages.
+        Bukkit.getScheduler().runTaskLater(plugin, () -> remind(event.getPlayer()), 40);
+    }
+
+    /** Shows the design that was still waiting when the player left or the server stopped. */
+    private void remind(Player player) {
+        UUID id = player.getUniqueId();
+        Placed build = history.waiting(id);
+        if (build != null && player.isOnline()) {
+            Outline outline = outlines.get(id);
+            tellWaiting(player, outline != null ? outline : waitForPlace(id, build), "still waits for you to place it.");
+        }
+    }
+
+    @Command(name = "--place", description = "Build the design where its outline is")
+    public void placeOutline(Player player) {
+        Outline outline = outline(player);
+        if (outline != null && placeNow(player, outline.build, null)) {
+            stopWaiting(player.getUniqueId());
+        }
+    }
+
+    @Command(name = "--move", description = "Move the outline in front of you")
+    public void moveOutline(Player player) {
+        Outline outline = outline(player);
+        if (outline == null) {
+            return;
+        }
+        Outline moved = waitForPlace(player.getUniqueId(), inFrontOf(player.getLocation(), player.getFacing(),
+                outline.build.idea(), outline.build.design()));
+        tellWaiting(player, moved, "is in front of you now.");
+    }
+
+    @Command(name = "--discard", description = "Throw the outlined design away")
+    public void discard(Player player) {
+        Outline outline = outline(player);
+        if (outline == null) {
+            return;
+        }
+        stopWaiting(player.getUniqueId());
+        report(player.getUniqueId(), player.getName() + " discarded \"" + outline.build.design().blueprint().name() + "\"");
+        Chat.success(player, "Discarded. Nothing was placed.");
+    }
+
+    private Outline outline(Player player) {
+        Outline outline = outlines.get(player.getUniqueId());
+        if (outline == null) {
+            Chat.info(player, "There's no design waiting to be placed.");
+        }
+        return outline;
+    }
+
+    @Command(name = "history", description = "Go to one of your last builds, or build it again")
+    public void history(Player player, String[] more) {
+        if (more.length > 0) {
+            // Something like "history museum" is a description.
+            build(player, Stream.concat(Stream.of("history"), Arrays.stream(more)).toArray(String[]::new));
+            return;
+        }
+        historyMenu.open(player);
+    }
+
+    private void buildAgain(Player player, Placed build) {
+        if (!busy(player)) {
+            offer(player, inFrontOf(player.getLocation(), player.getFacing(), build.idea(), build.design()));
+        }
+    }
+
+    /** Returns false if nothing was placed and the same design can be tried somewhere else. */
+    private boolean placeNow(Player player, Placed wanted, Placed replaced) {
+        UUID id = player.getUniqueId();
+        Blueprint blueprint = wanted.design().blueprint();
         try {
             long started = System.nanoTime();
-            Set<BlockVector3> left;
-            if (target == null) {
-                left = place(id, origin.getWorld().getUID(), false, idea, design, inFrontOf(origin, facing, blueprint), null, 0);
-            } else {
-                // Later improvements must know about this change, or they might take it back.
-                Idea wanted = feedback.isEmpty() ? idea
-                        : new Idea(idea.description() + "\nLater change: " + feedback, idea.reference());
-                left = place(id, target.world(), true, wanted, design, offset(target), history.last(id), 0);
-            }
+            Set<BlockVector3> left = place(id, wanted, replaced, 0);
+            undone.remove(id);
             report(id, "Placed \"" + blueprint.name() + "\": " + blueprint.parts() + " parts, "
                     + blueprint.voxels().size() + " blocks in "
                     + (System.nanoTime() - started) / 1_000_000 + " ms");
@@ -489,14 +645,18 @@ public final class BuildCommand {
             List<Blueprint.Replacement> replacements = blueprint.replacements();
             if (!replacements.isEmpty()) {
                 // Debug already showed each one.
-                Chat.replaced(player, replacements, !debugging.contains(id));
+                Chat.replaced(player, replacements, !debugging.on(player));
             }
         } catch (BuildException e) {
             fail(player, e.getMessage());
+            return false;
         } catch (WorldEditException | RuntimeException e) {
+            // It is recorded already, so what was undone before no longer fits.
+            undone.remove(id);
             plugin.getLogger().log(Level.SEVERE, "Placing the build failed", e);
             fail(player, "Something broke while placing the build: " + e + ". Use /build undo to clean up.");
         }
+        return true;
     }
 
     private void fail(Player player, String reason) {
@@ -511,8 +671,8 @@ public final class BuildCommand {
         plugin.getLogger().info(line);
         onMainThread(() -> {
             Player player = Bukkit.getPlayer(id);
-            if (player != null && debugging.contains(id)) {
-                Chat.debug(player, line);
+            if (player != null && debugging.on(player)) {
+                afterIntro(id, () -> Chat.debug(player, line));
             }
         });
     }
@@ -523,9 +683,18 @@ public final class BuildCommand {
         onMainThread(() -> {
             Player player = Bukkit.getPlayer(id);
             if (player != null) {
-                Chat.info(player, line);
+                afterIntro(id, () -> Chat.info(player, line));
             }
         });
+    }
+
+    private void afterIntro(UUID id, Runnable message) {
+        Job job = jobs.get(id);
+        if (job == null) {
+            message.run();
+        } else {
+            job.say(message);
+        }
     }
 
     private void onMainThread(Runnable task) {
@@ -534,45 +703,35 @@ public final class BuildCommand {
         }
     }
 
-    /** What to add to a design's coordinates so it's in front of the player, centred on them, with its lowest layer at their feet. */
-    private static BlockVector3 inFrontOf(Location origin, BlockFace facing, Blueprint blueprint) {
-        int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
-        int maxX = 0, maxZ = 0;
-        for (Blueprint.Voxel voxel : blueprint.voxels()) {
-            minX = Math.min(minX, voxel.x());
-            minY = Math.min(minY, voxel.y());
-            minZ = Math.min(minZ, voxel.z());
-            maxX = Math.max(maxX, voxel.x());
-            maxZ = Math.max(maxZ, voxel.z());
-        }
-        int sizeX = maxX - minX + 1, sizeZ = maxZ - minZ + 1;
-
+    /** The design in front of the player, centred on them, with its lowest layer at their feet. Not placed yet. */
+    private static Placed inFrontOf(Location origin, BlockFace facing, Idea idea, Design design) {
+        Blueprint.Bounds box = design.blueprint().bounds();
         int startX = switch (facing) {
             case EAST -> origin.getBlockX() + GAP;
-            case WEST -> origin.getBlockX() - GAP - sizeX + 1;
-            default -> origin.getBlockX() - sizeX / 2;
+            case WEST -> origin.getBlockX() - GAP - box.sizeX() + 1;
+            default -> origin.getBlockX() - box.sizeX() / 2;
         };
         int startZ = switch (facing) {
             case SOUTH -> origin.getBlockZ() + GAP;
-            case NORTH -> origin.getBlockZ() - GAP - sizeZ + 1;
-            default -> origin.getBlockZ() - sizeZ / 2;
+            case NORTH -> origin.getBlockZ() - GAP - box.sizeZ() + 1;
+            default -> origin.getBlockZ() - box.sizeZ() / 2;
         };
-        return BlockVector3.at(startX - minX, origin.getBlockY() - minY, startZ - minZ);
+        return new Placed(origin.getWorld().getUID(), false, idea, design, startX - box.minX(), origin.getBlockY() - box.minY(),
+                startZ - box.minZ(), List.of(), System.currentTimeMillis());
     }
 
     /**
-     * Places a design, taking away {@code replaced} first if that isn't null, and forgets the player's newest
+     * Places a build where it says, taking away {@code replaced} first if that isn't null, and forgets the player's newest
      * {@code forget} builds. Returns where blocks of the replaced build were left standing alone because they hold items.
      */
-    private Set<BlockVector3> place(UUID id, UUID worldId, boolean improves, Idea idea, Design design, BlockVector3 offset,
-                                    Placed replaced, int forget)
+    private Set<BlockVector3> place(UUID id, Placed wanted, Placed replaced, int forget)
             throws BuildException, WorldEditException {
-        World world = world(worldId);
-        List<Blueprint.Voxel> voxels = design.blueprint().voxels();
-        IntSummaryStatistics heights = voxels.stream().mapToInt(Blueprint.Voxel::y).summaryStatistics();
-        if (heights.getMin() + offset.y() < world.getMinY() || heights.getMax() + offset.y() > world.getMaxY()) {
-            throw new BuildException("There isn't enough height here: the build is "
-                    + (heights.getMax() - heights.getMin() + 1) + " blocks tall.");
+        World world = world(wanted.world());
+        BlockVector3 offset = offset(wanted);
+        List<Blueprint.Voxel> voxels = wanted.design().blueprint().voxels();
+        Blueprint.Bounds box = wanted.design().blueprint().bounds();
+        if (box.minY() + offset.y() < world.getMinY() || box.maxY() + offset.y() > world.getMaxY()) {
+            throw new BuildException("There isn't enough height here: the build is " + box.sizeY() + " blocks tall.");
         }
 
         Map<BlockVector3, String> kept = Map.of();
@@ -591,7 +750,7 @@ public final class BuildCommand {
                 .map(at -> beforeKept.containsKey(at) ? beforeKept.get(at)
                         : texts.computeIfAbsent(world.getFullBlock(at), BuildCommand::text))
                 .toList();
-        Placed build = new Placed(worldId, improves, idea, design, offset.x(), offset.y(), offset.z(), before);
+        Placed build = wanted.withBefore(before);
         // Recorded before placing, so a build that fails halfway can still be undone.
         for (int i = 0; i < forget; i++) {
             history.pop(id);
@@ -753,13 +912,51 @@ public final class BuildCommand {
             Set<BlockVector3> left = new LinkedHashSet<>();
             boolean restored = undoLast(id, build, left);
             report(id, player.getName() + " undid " + (restored ? "their last improvement" : "their last build"));
-            Chat.success(player, restored ? "Improvement removed. The version before it is back." : "Build removed.");
+            // Without the version it improved, it comes back as a build of its own.
+            undone.computeIfAbsent(id, who -> new ArrayDeque<>())
+                    .push(new Undone((restored ? build : build.alone()).withBefore(List.of()), left));
+            Chat.undone(player, restored ? "Improvement removed. The version before it is back." : "Build removed.");
             tellLeft(player, left);
         } catch (BuildException e) {
             Chat.error(player, e.getMessage());
         } catch (WorldEditException | RuntimeException e) {
             plugin.getLogger().log(Level.SEVERE, "Undoing the build failed", e);
             Chat.error(player, "Something broke while undoing: " + e + ". Details are in the console.");
+        }
+    }
+
+    @Command(name = "redo", description = "Bring back the build you just undid")
+    public void redo(Player player) {
+        UUID id = player.getUniqueId();
+        if (jobs.containsKey(id)) {
+            Chat.info(player, "Wait until the design is finished, or stop it with /build cancel.");
+            return;
+        }
+        Undone last = undone.getOrDefault(id, new ArrayDeque<>()).peek();
+        if (last == null) {
+            Chat.info(player, "Nothing to redo.");
+            return;
+        }
+        Placed build = last.build();
+        try {
+            org.bukkit.World world = BukkitAdapter.adapt(world(build.world()));
+            for (BlockVector3 at : last.left()) {
+                if (world.getBlockAt(at.x(), at.y(), at.z()).getState(false) instanceof InventoryHolder holder && !holder.getInventory().isEmpty()) {
+                    throw new BuildException("Empty the container at " + coordinates(at) + " first. Bringing the build back would replace it.");
+                }
+            }
+            Set<BlockVector3> left = place(id, build, build.improves() ? history.last(id) : null, 0);
+            undone.get(id).pop();
+            report(id, player.getName() + " brought back \"" + build.design().blueprint().name() + "\"");
+            Chat.redone(player, build.design().blueprint().name());
+            tellLeft(player, left);
+        } catch (BuildException e) {
+            Chat.error(player, e.getMessage());
+        } catch (WorldEditException | RuntimeException e) {
+            // It is recorded now, so /build undo is what can clean it up.
+            undone.remove(id);
+            plugin.getLogger().log(Level.SEVERE, "Redoing the build failed", e);
+            Chat.error(player, "Something broke while bringing the build back: " + e + ". Use /build undo to clean up.");
         }
     }
 
@@ -772,7 +969,7 @@ public final class BuildCommand {
             return false;
         }
         // Placed anew, because the blocks around and below it may have changed since.
-        left.addAll(place(id, earlier.world(), earlier.improves(), earlier.idea(), earlier.design(), offset(earlier), build, 2));
+        left.addAll(place(id, earlier, build, 2));
         return true;
     }
 

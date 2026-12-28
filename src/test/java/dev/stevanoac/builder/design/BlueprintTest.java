@@ -383,4 +383,12 @@ class BlueprintTest {
                 + part("terrain", "0,0,0,399,399,399", "none", "stone") + "]}";
         assertFails("too complicated", () -> Blueprint.parse(huge, 400, 100, Map.of(), names(block -> true)));
     }
+
+    @Test
+    void measuresTheSpaceItFills() {
+        Blueprint.Bounds box = new Blueprint("x", List.of(new Blueprint.Voxel(2, 5, 9, "stone", false, false, 0),
+                new Blueprint.Voxel(4, 1, 9, "stone", false, false, 0)), 1).bounds();
+        assertEquals(new Blueprint.Bounds(2, 1, 9, 4, 5, 9), box);
+        assertEquals("3 x 5 x 1", box.size());
+    }
 }

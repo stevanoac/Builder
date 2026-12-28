@@ -73,6 +73,11 @@ final class ChestWindow implements InventoryHolder {
         return Component.text().append(Component.text(name + ": ", NamedTextColor.WHITE)).append(value).build();
     }
 
+    /** In short lines, because the text of an item isn't wrapped and would run off the screen. */
+    static List<Component> wrapped(String text) {
+        return text.replaceAll("(.{1,45})(?:\\s+|$)", "$1\n").lines().map(line -> Chat.text(line, NamedTextColor.GRAY)).toList();
+    }
+
     /** Closes every window, because without the plugin its items could be taken out. */
     static void closeAll() {
         for (Player player : List.copyOf(Bukkit.getOnlinePlayers())) {

@@ -17,5 +17,8 @@ max-size: 64
 # Most blocks one build may place.
 max-blocks: 100000
 
+# Shows a box where a new build will go, so you can move or discard it before it is placed.
+outline: true
+
 # How /builder settings looks: "window" lets you type, "chest" is all clicking.
 settings-screen: window

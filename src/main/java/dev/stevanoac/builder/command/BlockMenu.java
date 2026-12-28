@@ -129,9 +129,12 @@ final class BlockMenu {
     }
 
     private static ItemStack item(String block, Component... about) {
+        return ChestWindow.about(new ItemStack(icon(block)), about);
+    }
+
+    static Material icon(String block) {
         // Some blocks, such as wall torches, have no item of their own.
         Material material = Bukkit.createBlockData(block).getPlacementMaterial();
-        ItemStack item = new ItemStack(material.isItem() && !material.isAir() ? material : Material.PAPER);
-        return ChestWindow.about(item, about);
+        return material.isItem() && !material.isAir() ? material : Material.PAPER;
     }
 }

@@ -33,8 +33,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
-import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.stream.Stream;
@@ -43,26 +41,30 @@ import java.util.stream.Stream;
 final class SettingsWindow {
 
     /** What is filled in. {@code maxBlocks} is what the player typed, which may not be a number. */
-    private record Values(String model, int maxSize, String maxBlocks, boolean debug, boolean chest) {
+    private record Values(String model, int maxSize, String maxBlocks, boolean outline, boolean debug, boolean chest) {
 
         Values withModel(String model) {
-            return new Values(model, maxSize, maxBlocks, debug, chest);
+            return new Values(model, maxSize, maxBlocks, outline, debug, chest);
         }
 
         Values withMaxSize(int maxSize) {
-            return new Values(model, Math.clamp(maxSize, 1, BuildCommand.LARGEST), maxBlocks, debug, chest);
+            return new Values(model, Math.clamp(maxSize, 1, BuildCommand.LARGEST), maxBlocks, outline, debug, chest);
         }
 
         Values withMaxBlocks(long maxBlocks) {
-            return new Values(model, maxSize, String.valueOf(Math.max(1, maxBlocks)), debug, chest);
+            return new Values(model, maxSize, String.valueOf(Math.max(1, maxBlocks)), outline, debug, chest);
+        }
+
+        Values withOutline(boolean outline) {
+            return new Values(model, maxSize, maxBlocks, outline, debug, chest);
         }
 
         Values withDebug(boolean debug) {
-            return new Values(model, maxSize, maxBlocks, debug, chest);
+            return new Values(model, maxSize, maxBlocks, outline, debug, chest);
         }
 
         Values withChest(boolean chest) {
-            return new Values(model, maxSize, maxBlocks, debug, chest);
+            return new Values(model, maxSize, maxBlocks, outline, debug, chest);
         }
     }
 
@@ -81,11 +83,11 @@ final class SettingsWindow {
     private final Usage usage;
     private final ObjectFolder objects;
     private final ReferenceFolder references;
-    private final Set<UUID> debugging;
+    private final Debug debugging;
     private final Consumer<Player> signIn, signOut;
 
     SettingsWindow(JavaPlugin plugin, Models models, Provider gemini, Provider chatGpt, Usage usage, ObjectFolder objects,
-                   ReferenceFolder references, Set<UUID> debugging, Consumer<Player> signIn, Consumer<Player> signOut) {
+                   ReferenceFolder references, Debug debugging, Consumer<Player> signIn, Consumer<Player> signOut) {
         this.plugin = plugin;
         this.models = models;
         this.gemini = gemini;
@@ -102,7 +104,7 @@ final class SettingsWindow {
         plugin.reloadConfig();
         FileConfiguration config = plugin.getConfig();
         show(player, new Values(models.current(), Math.clamp(config.getInt("max-size", 64), 1, BuildCommand.LARGEST),
-                String.valueOf(Math.max(1, config.getLong("max-blocks", 100_000))), debugging.contains(player.getUniqueId()),
+                String.valueOf(Math.max(1, config.getLong("max-blocks", 100_000))), BuildCommand.outlines(config), debugging.on(player),
                 inChest(config)), List.of());
     }
 
@@ -117,7 +119,7 @@ final class SettingsWindow {
             onMainThread(player, () -> {
                 // The screen in use, not the one that may be picked but isn't saved yet.
                 if (inChest(plugin.getConfig())) {
-                    ChestWindow window = new ChestWindow(4 * ROW, Component.text("Builder Settings"), null);
+                    ChestWindow window = new ChestWindow(5 * ROW, Component.text("Builder Settings"), null);
                     fill(player, window, values, status, notes);
                     window.open(player);
                 } else {
@@ -150,6 +152,8 @@ final class SettingsWindow {
                                 .step(1f).initial((float) values.maxSize).width(300).build(),
                         DialogInput.text("max_blocks", Component.text("Most Blocks In One Build")).width(300)
                                 .maxLength(20).initial(values.maxBlocks).build(),
+                        DialogInput.bool("outline", Component.text("Show An Outline Before Placing"))
+                                .initial(values.outline).build(),
                         DialogInput.bool("debug", Component.text("Show Build Progress In My Chat (Debug)"))
                                 .initial(values.debug).build(),
                         DialogInput.bool("chest", Component.text("Show These Settings As A Chest Instead"))
@@ -245,11 +249,14 @@ final class SettingsWindow {
                         List.of(value(Component.text(String.format(Locale.US, "%,d", number(values.maxBlocks)), Chat.GO))),
                         ChestWindow.hint("Left Click", "+10,000"), ChestWindow.hint("Right Click", "-10,000"), ChestWindow.hint("Hold Shift", "1,000 At A Time")),
                 click -> change.accept(values.withMaxBlocks(number(values.maxBlocks) + step(click, 10_000, 1_000))));
-        put(player, window, 13, item(values.debug ? Material.LIME_DYE : Material.GRAY_DYE, Component.text("Debug", Chat.CHANGE),
+        put(player, window, 14, item(Material.STRUCTURE_VOID, Component.text("Outline", Chat.CHANGE), "Shows where a build will go before placing it",
+                        List.of(value(onOff(values.outline))), ChestWindow.hint("Left Click", values.outline ? "Turn Off" : "Turn On")),
+                click -> change.accept(values.withOutline(!values.outline)));
+        put(player, window, 15, item(values.debug ? Material.LIME_DYE : Material.GRAY_DYE, Component.text("Debug", Chat.CHANGE),
                         "Shows build progress in your chat", List.of(value(onOff(values.debug))),
                         ChestWindow.hint("Left Click", values.debug ? "Turn Off" : "Turn On")),
                 click -> change.accept(values.withDebug(!values.debug)));
-        put(player, window, 14, item(Material.PAINTING, Component.text("Settings Screen", Chat.CHANGE), "The window lets you type numbers",
+        put(player, window, 16, item(Material.PAINTING, Component.text("Settings Screen", Chat.CHANGE), "The window lets you type numbers",
                         List.of(option("Chest", values.chest), option("Window", !values.chest)), ChestWindow.hint("Left Click", "Switch")),
                 click -> change.accept(values.withChest(!values.chest)));
         boolean signedIn = status.chatGptProblem == null;
@@ -258,22 +265,22 @@ final class SettingsWindow {
             connections.add(Component.empty());
             connections.addAll(notes);
         }
-        put(player, window, 15, item(Material.ENDER_EYE, Component.text("Connections", Chat.INFO), "The services you can use",
+        put(player, window, 21, item(Material.ENDER_EYE, Component.text("Connections", Chat.INFO), "The services you can use",
                         connections, ChestWindow.hint("Left Click", "Test Them (Uses No Tokens)")),
                 click -> {
                     // Changes made while it runs would be lost when the results open it again.
                     player.closeInventory();
                     test(player, values);
                 });
-        put(player, window, 16, item(signedIn ? Material.RED_DYE : Material.ENDER_PEARL,
+        put(player, window, 22, item(signedIn ? Material.RED_DYE : Material.ENDER_PEARL,
                         signedIn ? Chat.text("Sign Out Of ChatGPT", Chat.STOP) : Chat.text("Sign In To ChatGPT", Chat.GO),
                         "Closes this without saving", List.of(), ChestWindow.hint("Left Click", signedIn ? "Sign Out" : "Sign In")),
                 click -> {
                     player.closeInventory();
                     (signedIn ? signOut : signIn).accept(player);
                 });
-        put(player, window, 30, item(Material.BOOK, Component.text("About", Chat.INFO), "Your files and what the AI used", status.about), null);
-        put(player, window, 31, item(Material.EMERALD, Component.text("Save", Chat.GO), "Applies to the next build", List.of(),
+        put(player, window, 23, item(Material.BOOK, Component.text("About", Chat.INFO), "Your files and what the AI used", status.about), null);
+        put(player, window, 30, item(Material.EMERALD, Component.text("Save", Chat.GO), "Applies to the next build", List.of(),
                 ChestWindow.hint("Left Click", "Save And Close")), click -> {
             player.closeInventory();
             save(player, values);
@@ -365,7 +372,7 @@ final class SettingsWindow {
         Float size = answer.getFloat("max_size");
         String blocks = answer.getText("max_blocks");
         return new Values(shown.model, size == null ? shown.maxSize : Math.round(size), blocks == null ? shown.maxBlocks : blocks,
-                Boolean.TRUE.equals(answer.getBoolean("debug")), Boolean.TRUE.equals(answer.getBoolean("chest")));
+                Boolean.TRUE.equals(answer.getBoolean("outline")), Boolean.TRUE.equals(answer.getBoolean("debug")), Boolean.TRUE.equals(answer.getBoolean("chest")));
     }
 
     private void save(Player player, Values values) {
@@ -389,6 +396,7 @@ final class SettingsWindow {
         change(config, "model", config.getString("model"), values.model, changes);
         change(config, "max-size", config.getInt("max-size"), values.maxSize, changes);
         change(config, "max-blocks", config.getLong("max-blocks"), maxBlocks, changes);
+        change(config, "outline", BuildCommand.outlines(config), values.outline, changes);
         boolean otherScreen = inChest(config) != values.chest;
         if (otherScreen) {
             change(config, "settings-screen", null, values.chest ? "chest" : "window", changes);
@@ -397,8 +405,8 @@ final class SettingsWindow {
             plugin.saveConfig();
             plugin.getLogger().info(player.getName() + " changed the settings: " + String.join(", ", changes));
         }
-        UUID id = player.getUniqueId();
-        if (values.debug ? debugging.add(id) : debugging.remove(id)) {
+        if (debugging.on(player) != values.debug) {
+            debugging.set(player, values.debug);
             changes.add("debug " + (values.debug ? "on" : "off"));
         }
         Chat.success(player, changes.isEmpty() ? "Nothing changed." : "Saved: " + String.join(", ", changes) + ".");
@@ -460,10 +468,8 @@ final class SettingsWindow {
                 : explained(line.append(Component.text("Not Connected", Chat.STOP)).build(), problem);
     }
 
-    /** In short lines, because the text of an item isn't wrapped and would run off the screen. */
     private static List<Component> explained(Component title, String problem) {
-        return Stream.concat(Stream.of(title), problem.replaceAll("(.{1,45})(?:\\s+|$)", "$1\n").lines()
-                .map(line -> Chat.text(line, NamedTextColor.GRAY))).toList();
+        return Stream.concat(Stream.of(title), ChestWindow.wrapped(problem).stream()).toList();
     }
 
     private static String problem(Provider provider) {

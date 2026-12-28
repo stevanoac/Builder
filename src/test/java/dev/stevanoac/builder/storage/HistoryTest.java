@@ -47,7 +47,7 @@ class HistoryTest {
             before.add(i % 7 == 0 ? "minecraft:chest[facing=north]{Items:[{id:\"a\",n:'é 漢 🏠'}]}" : blocks[2]);
         }
         return new Placed(new UUID(5, 6), true, new Placed.Idea("a \"hut\" {é}", null),
-                new Placed.Design("{\"name\":\"hut\"}", new Blueprint("hut", voxels, 1)), id, -60, 3, before);
+                new Placed.Design("{\"name\":\"hut\"}", new Blueprint("hut", voxels, 1), "gpt-6.2"), id, -60, 3, before, 1_766_000_000_000L);
     }
 
     private Path file(UUID player, String name) {
@@ -205,8 +205,41 @@ class HistoryTest {
             voxels.add(new Blueprint.Voxel(x - from, 0, 0, "minecraft:stone", false, false, 0));
         }
         return new Placed(new UUID(5, 6), improves, new Placed.Idea("row", null),
-                new Placed.Design("{}", new Blueprint("row", voxels, 1)), from, 0, 0,
-                new ArrayList<>(java.util.Collections.nCopies(voxels.size(), before)));
+                new Placed.Design("{}", new Blueprint("row", voxels, 1), null), from, 0, 0,
+                new ArrayList<>(java.util.Collections.nCopies(voxels.size(), before)), 0);
+    }
+
+    @Test
+    void keepsAWaitingDesignAcrossRestarts() {
+        Placed design = row(0, 1, false, "minecraft:air").withBefore(List.of());
+        try (History history = open()) {
+            history.setWaiting(PLAYER, design);
+        }
+        try (History history = open()) {
+            assertEquals(design, history.waiting(PLAYER));
+            assertEquals(List.of(), history.all(PLAYER));
+            history.setWaiting(PLAYER, null);
+        }
+        try (History history = open()) {
+            assertEquals(null, history.waiting(PLAYER));
+        }
+    }
+
+    @Test
+    void readsBuildsFromBeforeModelAndDateWereKept() throws IOException {
+        Placed build = row(0, 1, true, "minecraft:air");
+        com.google.gson.JsonObject old = new com.google.gson.Gson().toJsonTree(build).getAsJsonObject();
+        old.remove("placed");
+        old.getAsJsonObject("design").remove("model");
+        Path file = file(PLAYER, "1.json.gz");
+        Files.createDirectories(file.getParent());
+        try (java.io.OutputStream out = new java.util.zip.GZIPOutputStream(Files.newOutputStream(file))) {
+            out.write(old.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        try (History history = open()) {
+            assertEquals(List.of(build), history.all(PLAYER));
+            assertEquals(List.of(), history.all(new UUID(9, 9)));
+        }
     }
 
     @Test
@@ -218,7 +251,7 @@ class HistoryTest {
             history.push(OTHER, row(1, 2, false, "stone"));
             Placed old = history.last(PLAYER);
             history.replaceLast(PLAYER, new Placed(old.world(), false, old.idea(),
-                    new Placed.Design("{}", new Blueprint("row", voxels, 1)), 0, 0, 0, old.before()), (i, seen) -> seen + i);
+                    new Placed.Design("{}", new Blueprint("row", voxels, 1), null), 0, 0, 0, old.before(), 0), (i, seen) -> seen + i);
         }
         try (History history = open()) {
             assertEquals(voxels, history.last(PLAYER).design().blueprint().voxels());

@@ -46,7 +46,7 @@ import java.util.zip.GZIPOutputStream;
 public final class History implements AutoCloseable {
 
     private static final int LIMIT = 10;
-    private static final String SUFFIX = ".json.gz";
+    private static final String SUFFIX = ".json.gz", WAITING = "waiting" + SUFFIX;
     private static final Pattern NAME = Pattern.compile("(\\d{1,18})\\.json\\.gz(\\.broken)?");
 
     private static final class Saved {
@@ -71,6 +71,7 @@ public final class History implements AutoCloseable {
     /** Shared by all players, so a higher number always means a newer build. Older files counted per player, so between players their order is a guess. */
     private long highest;
     private final CompletableFuture<Void> loading;
+    private final Map<UUID, Placed> waiting = new HashMap<>();
 
     /** Starts reading the folder in the background. problem may be called from any thread. */
     public History(File folder, Consumer<String> problem) {
@@ -84,6 +85,30 @@ public final class History implements AutoCloseable {
         loading.join();
         Saved saved = newest(player);
         return saved == null ? null : saved.build;
+    }
+
+    /** A finished design the player hasn't placed yet, or null. It has nothing in {@code before}. */
+    public Placed waiting(UUID player) {
+        loading.join();
+        return waiting.get(player);
+    }
+
+    /** {@code build} is null once it is placed or discarded. */
+    public void setWaiting(UUID player, Placed build) {
+        loading.join();
+        Path file = folder.resolve(player.toString()).resolve(WAITING);
+        if (build != null) {
+            waiting.put(player, build);
+            queue(() -> write(file, build));
+        } else if (waiting.remove(player) != null) {
+            queue(() -> delete(file));
+        }
+    }
+
+    /** The player's builds, newest first. */
+    public List<Placed> all(UUID player) {
+        loading.join();
+        return players.getOrDefault(player, new ArrayDeque<>()).stream().map(saved -> saved.build).toList();
     }
 
     /** The build the player made before their newest one, or null. */
@@ -156,8 +181,7 @@ public final class History implements AutoCloseable {
                 }
             }
             if (changed) {
-                Placed old = saved.build;
-                Placed build = new Placed(old.world(), old.improves(), old.idea(), old.design(), old.x(), old.y(), old.z(), before);
+                Placed build = saved.build.withBefore(before);
                 saved.build = build;
                 queue(() -> write(file(saved.player, saved.number), build));
             }
@@ -260,6 +284,12 @@ public final class History implements AutoCloseable {
                 Matcher matcher = NAME.matcher(name);
                 if (name.endsWith(".tmp")) {
                     delete(file);
+                } else if (name.equals(WAITING)) {
+                    try {
+                        waiting.put(player, read(file, false));
+                    } catch (IOException | RuntimeException e) {
+                        problem.accept("The design waiting to be placed can't be used (" + file + "): " + reason(e));
+                    }
                 } else if (matcher.matches()) {
                     long number = Long.parseLong(matcher.group(1));
                     // Broken files count too, so their numbers aren't used again.
@@ -277,7 +307,7 @@ public final class History implements AutoCloseable {
         files.forEach((number, file) -> {
             Placed build;
             try {
-                build = read(file);
+                build = read(file, true);
             } catch (IOException | RuntimeException e) {
                 problem.accept("Saved build " + number + " can't be used (" + file + "): " + reason(e));
                 broken.add(file);
@@ -285,8 +315,7 @@ public final class History implements AutoCloseable {
             }
             if (!broken.isEmpty()) {
                 // What it replaced is gone. Saved before the rename, so a crash in between can't lose this.
-                build = new Placed(build.world(), false, build.idea(), build.design(),
-                        build.x(), build.y(), build.z(), build.before());
+                build = build.alone();
                 if (write(file, build)) {
                     setAside(broken);
                 }
@@ -311,7 +340,7 @@ public final class History implements AutoCloseable {
         broken.clear();
     }
 
-    private static Placed read(Path file) throws IOException {
+    private static Placed read(Path file, boolean placed) throws IOException {
         Placed build;
         try (Reader reader = new InputStreamReader(new GZIPInputStream(Files.newInputStream(file)),
                 StandardCharsets.UTF_8)) {
@@ -320,7 +349,7 @@ public final class History implements AutoCloseable {
         if (build == null || build.world() == null || build.idea() == null || build.idea().description() == null
                 || build.design() == null || build.design().json() == null || build.design().blueprint() == null
                 || build.design().blueprint().name() == null || build.design().blueprint().voxels() == null
-                || build.before() == null || build.before().size() != build.design().blueprint().voxels().size()
+                || build.before() == null || placed && build.before().size() != build.design().blueprint().voxels().size()
                 || build.before().stream().anyMatch(block -> block == null)
                 || build.design().blueprint().voxels().stream().anyMatch(v -> v == null || v.block() == null)) {
             throw new IOException("parts of it are missing.");

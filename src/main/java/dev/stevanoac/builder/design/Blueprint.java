@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.IntSummaryStatistics;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -36,6 +37,36 @@ public record Blueprint(String name, List<Voxel> voxels, int parts) {
 
     /** A block the AI asked for that couldn't be used, what is there now, and in how many places. Names without states. */
     public record Replacement(String wanted, String used, int count) {}
+
+    /** The corners of the space the blocks fill. */
+    public record Bounds(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+
+        public int sizeX() {
+            return maxX - minX + 1;
+        }
+
+        public int sizeY() {
+            return maxY - minY + 1;
+        }
+
+        public int sizeZ() {
+            return maxZ - minZ + 1;
+        }
+
+        public String size() {
+            return sizeX() + " x " + sizeY() + " x " + sizeZ();
+        }
+    }
+
+    public Bounds bounds() {
+        IntSummaryStatistics x = new IntSummaryStatistics(), y = new IntSummaryStatistics(), z = new IntSummaryStatistics();
+        for (Voxel voxel : voxels) {
+            x.accept(voxel.x);
+            y.accept(voxel.y);
+            z.accept(voxel.z);
+        }
+        return new Bounds(x.getMin(), y.getMin(), z.getMin(), x.getMax(), y.getMax(), z.getMax());
+    }
 
     private record Spec(Part part, Assembly.Copies copies, List<String> blocks, long seed) {}
 
