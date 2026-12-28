@@ -74,7 +74,7 @@ Each phase ends in something that works and is pushed to GitHub.
 | 5.3.2. Clearer menus | Space between chat messages, the same layout for every menu item, both services in their own colours | Done |
 | 5.3.3. About | An About item with the plugin, your files, and all-time AI usage with tokens in and out | Done |
 | 5.4. Your builds | Outline before placing, history window, redo, building again elsewhere, debug that stays on, opening messages one by one | Done |
-| 5.5. Settings pages | Settings split into Building, Display, Connections, Commands and About, with every command explained | Nobody has to guess what a `--` command does |
+| 5.5. Settings pages | Settings split into pages, a page of models for each service, and `/builder help` in pages with every command explained | Nobody has to guess what a `--` command does |
 | 6. Release (v1.0) | Claude, README, setup steps | Someone else could install it |
 
 Phase 4a is the real test of quality. If improved builds are still weak, change the approach before adding more. Claude can move earlier once the API credit is claimed, since it only needs a key.
@@ -143,7 +143,9 @@ Before this, one wrong block name threw away the whole design. The case seen so 
 ## Settings (Phase 5.3)
 
 - `/builder settings` (admins) opens Minecraft's own dialog window, using Paper's dialog API.
-- **Pages (Phase 5.5):** Building, Display, Connections, Commands and About. What is filled in stays while switching. Commands explains every command from one list, `CommandInfo`, which the `/build` help uses too; a test fails if a command is missing from it.
+- **Pages (Phase 5.5):** Building, Display, Connections and About, which has one item for each subject. What is filled in stays while switching.
+- **Models:** one page each for Gemini, Anthropic and ChatGPT. Anthropic is empty until Claude is added.
+- **Help:** `/build help <page>` and `/builder help <page>`, with buttons to go back and forward. Every command is in one list, `CommandInfo`; a test fails if one is missing.
 - **Connections:** Gemini and ChatGPT as connected or not, with buttons to sign in, sign out and test. A key only ever shows as dots, the same number for every key. Keys are still typed into `keys.yml`, never in game.
 - **Settings:** model, `max-size`, `max-blocks` and debug. The model opens as a list, because Minecraft has no dropdown.
 - **Two looks:** the window, or a chest that is all clicking (`settings-screen`). Neither changes anything until Save.

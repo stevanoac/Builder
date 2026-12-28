@@ -3,7 +3,6 @@ package dev.stevanoac.builder.command;
 import dev.stevanoac.builder.ai.Models;
 import dev.stevanoac.builder.ai.provider.Provider;
 import dev.stevanoac.builder.chat.Chat;
-import dev.stevanoac.builder.chat.CommandInfo;
 import dev.stevanoac.builder.error.BuildException;
 import dev.stevanoac.builder.storage.ObjectFolder;
 import dev.stevanoac.builder.storage.ReferenceFolder;
@@ -20,7 +19,6 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.JoinConfiguration;
 import net.kyori.adventure.text.event.ClickCallback;
 import net.kyori.adventure.text.format.NamedTextColor;
-import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -33,9 +31,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.logging.Level;
@@ -48,7 +44,6 @@ final class SettingsWindow {
         BUILDING("Building", "Model, limits and outline", Material.BRICKS),
         DISPLAY("Display", "Debug and how the settings look", Material.PAINTING),
         CONNECTIONS("Connections", "Gemini and ChatGPT", Material.ENDER_EYE),
-        COMMANDS("Commands", "What every command does", Material.WRITABLE_BOOK),
         ABOUT("About", "Your files and what the AI used", Material.BOOK);
 
         final String title, about;
@@ -93,8 +88,34 @@ final class SettingsWindow {
         }
     }
 
+    /** One page of the model list each. */
+    private enum Service {
+        GEMINI(Chat.provider(false), "Uses your Gemini key", Material.AMETHYST_SHARD, "Add models under 'models' in config.yml"),
+        // shortcut: only a placeholder, until Claude can be used.
+        ANTHROPIC(Chat.ANTHROPIC, "Claude models", Material.ORANGE_DYE, "Claude can't be used yet"),
+        CHATGPT(Chat.provider(true), "Uses your ChatGPT plan", Material.ENDER_PEARL, "Sign in to ChatGPT to see its models");
+
+        final Component title;
+        final String about, whenEmpty;
+        final Material icon;
+
+        Service(Component title, String about, Material icon, String whenEmpty) {
+            this.title = title;
+            this.about = about;
+            this.icon = icon;
+            this.whenEmpty = whenEmpty;
+        }
+
+        static Service of(String model) {
+            return Models.isChatGpt(model) ? CHATGPT : GEMINI;
+        }
+    }
+
+    /** One subject on the About page. */
+    private record Topic(String title, String about, Material icon, List<Component> facts) {}
+
     /** What can't be changed here. The problems are null if the connection is set up. */
-    private record Status(String geminiProblem, String chatGptProblem, List<Component> about) {}
+    private record Status(String geminiProblem, String chatGptProblem, List<Topic> about) {}
 
     /** The same for every key, so not even its length shows. */
     private static final String KEY_ADDED = "Key Added ●●●●●●●●";
@@ -177,7 +198,7 @@ final class SettingsWindow {
                         .maxLength(20).initial(values.maxBlocks).build());
                 inputs.add(DialogInput.bool("outline", Component.text("Show An Outline Before Placing")).initial(values.outline).build());
                 buttons.add(button(Component.text().append(Component.text("Model: ", NamedTextColor.WHITE)).append(Chat.model(values.model, Chat.AI))
-                        .append(Component.text(" ▼", NamedTextColor.GRAY)).build(), "Pick one from a list", player, values, now -> pickModel(player, now)));
+                        .append(Component.text(" ▼", NamedTextColor.GRAY)).build(), "Pick one from a list", player, values, now -> pickModel(player, now, Service.of(now.model))));
             }
             case DISPLAY -> {
                 inputs.add(DialogInput.bool("debug", Component.text("Show Build Progress In My Chat (Debug)")).initial(values.debug).build());
@@ -192,21 +213,8 @@ final class SettingsWindow {
                         ? button(Chat.text("Sign Out Of ChatGPT", Chat.STOP), "Closes this without saving", player, values, now -> signOut.accept(player))
                         : button(Chat.text("Sign In To ChatGPT", Chat.GO), "Closes this without saving", player, values, now -> signIn.accept(player)));
             }
-            case COMMANDS -> {
-                for (CommandInfo.Section section : CommandInfo.Section.values()) {
-                    List<Component> lines = new ArrayList<>(List.of(Component.text(section.title, section.colour, TextDecoration.BOLD)));
-                    CommandInfo.ALL.stream().filter(one -> one.section() == section).forEach(one -> {
-                        lines.add(Component.empty());
-                        lines.add(one.name());
-                        lines.add(Chat.text(one.details(), NamedTextColor.GRAY));
-                        if (one.button() != null) {
-                            lines.add(ChestWindow.value("Chat Button", Component.text("[" + one.button() + "]", one.colour())));
-                        }
-                    });
-                    body.add(message(lines));
-                }
-            }
-            case ABOUT -> body.add(message(status.about));
+            case ABOUT -> status.about.forEach(topic -> body.add(message(Stream.concat(
+                    Stream.of(Component.text(topic.title, Chat.INFO, TextDecoration.BOLD)), topic.facts.stream()).toList())));
         }
         if (values.page == null || !inputs.isEmpty()) {
             buttons.add(button(Component.text("Save", Chat.GO), "Applies to the next build", player, values, now -> save(player, now)));
@@ -226,36 +234,36 @@ final class SettingsWindow {
     }
 
     /** Reads files, so never call it on the main thread. */
-    private List<Component> about(String model) {
-        List<Component> lines = new ArrayList<>(List.of(section("Plugin"),
-                fact("Version", plugin.getPluginMeta().getVersion()),
-                fact("Running For", duration(Duration.ofNanos(System.nanoTime() - started))),
-                Component.empty(), section("Files"),
-                fact("Saved Objects", objects.count()),
-                fact("Reference Folders", references.names().size()),
-                fact("Reference Pictures", references.count(false)),
-                fact("Reference Schematics", references.count(true)),
-                Component.empty()));
+    private List<Topic> about(String model) {
+        List<Topic> topics = new ArrayList<>(List.of(
+                new Topic("Plugin", "What is running", Material.COMMAND_BLOCK, List.of(
+                        fact("Version", plugin.getPluginMeta().getVersion()),
+                        fact("Running For", duration(Duration.ofNanos(System.nanoTime() - started))))),
+                new Topic("Saved Objects", "Your schematics that the AI can use in builds", Material.CHEST, List.of(
+                        fact("Objects", objects.count()))),
+                new Topic("References", "Your examples for /build --ref", Material.PAINTING, List.of(
+                        fact("Folders", references.names().size()),
+                        fact("Pictures", references.count(false)),
+                        fact("Schematics", references.count(true))))));
         try {
             Usage.Summary used = usage.summary();
-            lines.add(section(used.since().isEmpty() ? "Usage" : "Usage Since " + used.since()));
-            lines.add(ChestWindow.value("Your Model", Chat.model(model, Chat.GO)));
-            lines.add(ChestWindow.value("Most Used Model", used.models().isEmpty() ? Component.text("None Yet", NamedTextColor.GRAY)
-                    : Chat.model(used.models().getFirst(), Chat.GO)));
-            lines.add(fact("Models Used", used.models().size()));
-            lines.add(fact("Requests", used.requests()));
-            lines.add(fact("Tokens In", used.in()));
-            lines.add(fact("Tokens Out", used.out()));
-            lines.add(fact("Today", String.format(Locale.US, "%,d %s, %,d Tokens", used.requestsToday(),
-                    used.requestsToday() == 1 ? "Request" : "Requests", used.tokensToday())));
+            String since = used.since().isEmpty() ? "" : " since " + used.since();
+            topics.add(new Topic("Models", "Which AI designed your builds" + since, Material.NETHER_STAR, List.of(
+                    ChestWindow.value("Your Model", Chat.model(model, Chat.GO)),
+                    ChestWindow.value("Most Used", used.models().isEmpty() ? Component.text("None Yet", NamedTextColor.GRAY)
+                            : Chat.model(used.models().getFirst(), Chat.GO)),
+                    fact("Models Used", used.models().size()))));
+            topics.add(new Topic("Requests", "Times the AI was asked something" + since, Material.WRITABLE_BOOK, List.of(
+                    fact("Today", used.requestsToday()),
+                    fact("In Total", used.requests()))));
+            topics.add(new Topic("Tokens", "What the AI read and wrote" + since, Material.GOLD_NUGGET, List.of(
+                    fact("Today", used.tokensToday()),
+                    fact("Total In", used.in()),
+                    fact("Total Out", used.out()))));
         } catch (BuildException e) {
-            lines.addAll(explained(section("Usage"), e.getMessage()));
+            topics.add(new Topic("Usage", "What the AI has used", Material.BARRIER, ChestWindow.wrapped(e.getMessage())));
         }
-        return lines;
-    }
-
-    private static Component section(String name) {
-        return Component.text(name, Chat.INFO, TextDecoration.BOLD);
+        return topics;
     }
 
     private static Component fact(String name, long number) {
@@ -272,23 +280,41 @@ final class SettingsWindow {
     }
 
     /** Minecraft has no dropdown, so this is a window of its own with a button for each model. */
-    private void pickModel(Player player, Values values) {
+    private void pickModel(Player player, Values values, Service service) {
         List<ActionButton> buttons = new ArrayList<>();
-        for (String model : choices(values.model)) {
+        for (String model : choices(values.model, service)) {
             boolean chosen = model.equals(values.model);
             buttons.add(button(Component.text().append(Component.text(chosen ? "✔ " : "", Chat.GO))
                             .append(Chat.model(model, chosen ? Chat.GO : NamedTextColor.WHITE)).build(),
-                    chosen ? "Already selected" : provider(model), player, values,
+                    chosen ? "Already selected" : service.about, player, values,
                     now -> show(player, values.withModel(model), List.of())));
+        }
+        List<Component> body = new ArrayList<>(List.of(Component.text().append(service.title)
+                .append(Component.text("  Page " + (service.ordinal() + 1) + " of " + Service.values().length, NamedTextColor.GRAY)).build()));
+        if (buttons.isEmpty()) {
+            body.add(Chat.text(service.whenEmpty, NamedTextColor.GRAY));
+        }
+        for (int step : new int[]{-1, 1}) {
+            int page = service.ordinal() + step;
+            if (page >= 0 && page < Service.values().length) {
+                Service other = Service.values()[page];
+                buttons.add(button(Component.text().append(Component.text(step < 0 ? "← " : "", Chat.INFO)).append(other.title)
+                        .append(Component.text(step < 0 ? "" : " →", Chat.INFO)).build(), other.about, player, values, now -> pickModel(player, values, other)));
+            }
         }
         ActionButton back = button(Component.text("Back", NamedTextColor.GRAY), "Keep " + values.model, player, values, now -> show(player, values, List.of()));
         player.showDialog(Dialog.create(factory -> factory.empty()
-                .base(DialogBase.builder(Component.text("Pick A Model", Chat.AI)).build())
+                .base(DialogBase.builder(Component.text("Pick A Model", Chat.AI)).body(List.of(message(body))).build())
                 .type(DialogType.multiAction(buttons).columns(1).exitAction(back).build())));
     }
 
-    private static String provider(String model) {
-        return Models.isChatGpt(model) ? "Uses your ChatGPT plan" : "Uses your Gemini key";
+    /** Between the pages and what is on them. */
+    private static void line(ChestWindow window) {
+        ItemStack line = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
+        line.editMeta(meta -> meta.setHideTooltip(true));
+        for (int i = 0; i < ROW; i++) {
+            window.put(ROW + i, line, null);
+        }
     }
 
     /** Pages at the top, the open one in the middle, save and close at the bottom. */
@@ -300,13 +326,9 @@ final class SettingsWindow {
             ItemStack tab = item(page.icon, Component.text(page.title, open ? Chat.GO : NamedTextColor.WHITE), page.about, List.of(),
                     open ? Component.text("✔ Open Now", Chat.GO) : ChestWindow.hint("Left Click", "Open"));
             tab.editMeta(meta -> meta.setEnchantmentGlintOverride(open));
-            put(player, window, 2 + page.ordinal(), tab, open ? null : click -> change.accept(values.withPage(page)));
+            put(player, window, 1 + 2 * page.ordinal(), tab, open ? null : click -> change.accept(values.withPage(page)));
         }
-        ItemStack line = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
-        line.editMeta(meta -> meta.setHideTooltip(true));
-        for (int i = 0; i < ROW; i++) {
-            window.put(ROW + i, line, null);
-        }
+        line(window);
         switch (values.page) {
             case BUILDING -> fillBuilding(player, window, values, change);
             case DISPLAY -> {
@@ -319,8 +341,13 @@ final class SettingsWindow {
                         click -> change.accept(values.withChest(!values.chest)));
             }
             case CONNECTIONS -> fillConnections(player, window, values, status, notes);
-            case COMMANDS -> fillCommands(window);
-            case ABOUT -> window.put(31, item(Material.BOOK, Component.text("About", Chat.INFO), "Your files and what the AI used", status.about), null);
+            case ABOUT -> {
+                int[] slots = {28, 29, 30, 32, 33, 34};
+                for (int i = 0; i < status.about.size(); i++) {
+                    Topic topic = status.about.get(i);
+                    window.put(slots[i], item(topic.icon, Component.text(topic.title, Chat.INFO), topic.about, topic.facts), null);
+                }
+            }
         }
         put(player, window, 48, item(Material.EMERALD, Component.text("Save", Chat.GO), "Applies to the next build", List.of(),
                 ChestWindow.hint("Left Click", "Save And Close")), click -> {
@@ -368,41 +395,37 @@ final class SettingsWindow {
                 });
     }
 
-    /** Designing on the first row, placing and builds on the second, setup on the third. */
-    private static void fillCommands(ChestWindow window) {
-        Map<CommandInfo.Section, Integer> next = new EnumMap<>(Map.of(CommandInfo.Section.DESIGNING, 2 * ROW, CommandInfo.Section.PLACING, 3 * ROW,
-                CommandInfo.Section.BUILDS, 3 * ROW + 4, CommandInfo.Section.SETUP, 4 * ROW));
-        for (CommandInfo command : CommandInfo.ALL) {
-            List<Component> details = new ArrayList<>(ChestWindow.wrapped(command.details()).stream().map(line -> line.color(NamedTextColor.WHITE)).toList());
-            if (command.button() != null) {
-                details.add(Component.empty());
-                details.add(ChestWindow.value("Chat Button", Component.text("[" + command.button() + "]", command.colour())));
-            }
-            window.put(next.merge(command.section(), 1, Integer::sum) - 1, item(dye(command.colour()), command.name(), command.summary(), details), null);
-        }
-    }
-
-    private static Material dye(TextColor colour) {
-        return colour.equals(Chat.AI) ? Material.PURPLE_DYE : colour.equals(Chat.STOP) ? Material.RED_DYE : colour.equals(Chat.GO) ? Material.LIME_DYE
-                : colour.equals(Chat.CHANGE) ? Material.YELLOW_DYE : Material.LIGHT_BLUE_DYE;
-    }
-
     private void pickModelInChest(Player player, Values values) {
-        // shortcut: shows the first 45 models. Add pages if the services ever list more.
-        List<String> choices = choices(values.model).stream().limit(5 * ROW).toList();
         ChestWindow window = new ChestWindow(6 * ROW, Component.text("Pick A Model"), null);
+        fillModels(player, window, values, Service.of(values.model));
+        window.open(player);
+    }
+
+    private void fillModels(Player player, ChestWindow window, Values values, Service service) {
+        window.clear();
+        for (Service page : Service.values()) {
+            boolean open = page == service;
+            ItemStack tab = item(page.icon, page.title, page.about, List.of(),
+                    open ? Component.text("✔ Open Now", Chat.GO) : ChestWindow.hint("Left Click", "Open"));
+            tab.editMeta(meta -> meta.setEnchantmentGlintOverride(open));
+            put(player, window, 2 + 2 * page.ordinal(), tab, open ? null : click -> fillModels(player, window, values, page));
+        }
+        line(window);
+        // shortcut: shows the first 27 models of a service. Add pages within it if one ever lists more.
+        List<String> choices = choices(values.model, service).stream().limit(3 * ROW).toList();
         for (int i = 0; i < choices.size(); i++) {
             String model = choices.get(i);
             boolean chosen = model.equals(values.model);
-            ItemStack item = item(Models.isChatGpt(model) ? Material.ENDER_PEARL : Material.AMETHYST_SHARD,
-                    Chat.model(model, chosen ? Chat.GO : NamedTextColor.WHITE), provider(model), List.of(),
+            ItemStack item = item(service.icon, Chat.model(model, chosen ? Chat.GO : NamedTextColor.WHITE), service.about, List.of(),
                     chosen ? Component.text("✔ Already Selected", Chat.GO) : ChestWindow.hint("Left Click", "Select"));
             item.editMeta(meta -> meta.setEnchantmentGlintOverride(chosen));
-            put(player, window, i, item, chosen ? null : click -> show(player, values.withModel(model), List.of()));
+            put(player, window, 2 * ROW + i, item, chosen ? null : click -> show(player, values.withModel(model), List.of()));
         }
-        put(player, window, 5 * ROW, item(Material.ARROW, Component.text("Back"), "Keeps the model you had", List.of(),
+        if (choices.isEmpty()) {
+            window.put(31, item(Material.LIGHT_GRAY_DYE, Component.text("No Models Yet", NamedTextColor.WHITE), service.whenEmpty, List.of()), null);
+        }
+        put(player, window, 5 * ROW + 4, item(Material.ARROW, Component.text("Back"), "Keeps the model you had", List.of(),
                 ChestWindow.hint("Left Click", "Go Back")), click -> show(player, values, List.of()));
-        window.open(player);
     }
 
     /** Leaves out the gap around what isn't there. */
@@ -452,6 +475,10 @@ final class SettingsWindow {
     }
 
     /** Includes the current model, because config.yml may name one that isn't in its list. */
+    private List<String> choices(String current, Service service) {
+        return choices(current).stream().filter(model -> Service.of(model) == service).toList();
+    }
+
     private List<String> choices(String current) {
         return Stream.concat(models.all().stream(), Stream.of(current)).distinct().toList();
     }

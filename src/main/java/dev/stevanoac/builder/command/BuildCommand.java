@@ -143,20 +143,21 @@ public final class BuildCommand implements Listener {
         Bukkit.getPluginManager().registerEvents(new ChestWindow.Clicks(plugin), plugin);
     }
 
-    @Help(command = "build")
-    public void help(CommandSender sender) {
+    // Commando only uses this number to suggest page numbers. It makes them match the pages of Chat.help.
+    @Help(command = "build", entriesPerPage = 4)
+    public void help(CommandSender sender, int page) {
         // Commando runs @Help handlers without checking the command's permission.
         if (!sender.hasPermission("builder.build")) {
             Chat.error(sender, "You don't have permission to do that.");
             return;
         }
-        Chat.help(sender, models.current());
+        Chat.help(sender, "build", page, sender.hasPermission("builder.admin"), models.current());
     }
 
     @Default
     public void build(Player player, String[] description) {
         if (description.length == 0) {
-            help(player);
+            help(player, 1);
             return;
         }
         if (List.of(description).contains("--ref")) {

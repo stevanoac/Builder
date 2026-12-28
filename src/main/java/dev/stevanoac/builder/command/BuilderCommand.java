@@ -65,17 +65,19 @@ public final class BuilderCommand {
 
     @Default(console = true)
     public void menu(CommandSender sender) {
-        Chat.help(sender, models.current());
+        help(sender, 1);
     }
 
-    @Help(command = "builder")
-    public void help(CommandSender sender) {
+    // Commando only uses this number to suggest page numbers. It counts its own entries,
+    // so it suggests a page 5 too, which shows the last page.
+    @Help(command = "builder", entriesPerPage = 2)
+    public void help(CommandSender sender, int page) {
         // Commando runs @Help handlers without checking the command's permission.
         if (!sender.hasPermission("builder.admin")) {
             Chat.error(sender, "You don't have permission to do that.");
             return;
         }
-        menu(sender);
+        Chat.help(sender, "builder", page, true, models.current());
     }
 
     @Command(name = "settings", description = "Open the settings window")

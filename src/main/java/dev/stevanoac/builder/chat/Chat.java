@@ -13,6 +13,7 @@ import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 
 import java.net.URI;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -34,6 +35,8 @@ public final class Chat {
     // The services keep the colours of their own logos.
     private static final Component GEMINI = MiniMessage.miniMessage().deserialize("<gradient:#4285F4:#EA4335:#FBBC04:#34A853>Gemini</gradient>");
     private static final Component CHAT_GPT = Component.text("ChatGPT", TextColor.color(0x10A37F));
+
+    public static final Component ANTHROPIC = Component.text("Anthropic", TextColor.color(0xD97757), TextDecoration.BOLD);
 
     private Chat() {
     }
@@ -189,26 +192,38 @@ public final class Chat {
                 "Lets the AI describe new objects, so it knows when to use them"));
     }
 
-    public static void help(Audience to, String currentModel) {
+    /** One section a page. {@code root} is the command it was asked with, and the pages with admin commands are only for admins. */
+    public static void help(Audience to, String root, int page, boolean admin, String currentModel) {
+        List<CommandInfo.Section> pages = Arrays.stream(CommandInfo.Section.values())
+                .filter(section -> admin || section != CommandInfo.Section.SETUP).toList();
+        int shown = Math.clamp(page, 1, pages.size());
+        CommandInfo.Section section = pages.get(shown - 1);
         to.sendMessage(Component.empty());
         to.sendMessage(Component.text()
                 .append(Component.text("Builder", INFO, TextDecoration.BOLD))
                 .append(Component.text(" » ", NamedTextColor.DARK_GRAY))
                 .append(model(currentModel, AI)));
-        for (CommandInfo.Section section : CommandInfo.Section.values()) {
-            List<CommandInfo> commands = CommandInfo.ALL.stream().filter(one -> one.section() == section && one.inHelp()).toList();
-            if (!commands.isEmpty()) {
-                heading(to, section.title, section.colour);
-                commands.forEach(one -> command(to, one));
-            }
-        }
+        heading(to, section.title, section.colour);
+        CommandInfo.ALL.stream().filter(one -> one.section() == section).forEach(one -> command(to, one));
         to.sendMessage(Component.empty());
-        String example = "/build a small stone watchtower";
+        if (shown == 1) {
+            String example = "/build a small stone watchtower";
+            to.sendMessage(Component.text()
+                    .append(Component.text("Try ", NamedTextColor.GRAY))
+                    .append(Component.text(example, AI)
+                            .clickEvent(ClickEvent.suggestCommand(example))
+                            .hoverEvent(Component.text("Click to put this in your chat box"))));
+            to.sendMessage(Component.empty());
+        }
         to.sendMessage(Component.text()
-                .append(Component.text("Try ", NamedTextColor.GRAY))
-                .append(Component.text(example, AI)
-                        .clickEvent(ClickEvent.suggestCommand(example))
-                        .hoverEvent(Component.text("Click to put this in your chat box"))));
+                .append(turn("← Back", root, shown - 1, pages))
+                .append(Component.text("  Page " + shown + " of " + pages.size() + "  ", NamedTextColor.GRAY))
+                .append(turn("Next →", root, shown + 1, pages)));
+    }
+
+    private static Component turn(String label, String root, int page, List<CommandInfo.Section> pages) {
+        return page < 1 || page > pages.size() ? Component.text("[" + label + "]", NamedTextColor.DARK_GRAY)
+                : button(label, INFO, ClickEvent.runCommand("/" + root + " help " + page), "Page " + page + ": " + pages.get(page - 1).title);
     }
 
     public static void models(Audience to, List<String> models, String current) {
@@ -303,6 +318,7 @@ public final class Chat {
                 .append(text(command.summary(), NamedTextColor.GRAY))
                 .clickEvent(runs ? ClickEvent.runCommand(command.syntax()) : ClickEvent.suggestCommand(command.fixed() + " "))
                 .hoverEvent(Component.text().append(text(command.details(), NamedTextColor.WHITE)).appendNewline()
+                        .append(text(command.button() == null ? "" : "Chat button: [" + command.button() + "]\n", NamedTextColor.GRAY))
                         .append(Component.text(runs ? "Click to run" : "Click to type it", command.colour())).build()));
     }
 }
