@@ -9,6 +9,10 @@ public interface Progress extends Consumer<String> {
     default void step(String step) {
     }
 
+    /** The next piece of the answer. */
+    default void wrote(String piece) {
+    }
+
     /** What the finished request used. Requests that were stopped early don't report it. */
     default void used(long tokens) {
     }

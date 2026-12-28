@@ -21,6 +21,7 @@ import dev.stevanoac.builder.ai.Progress;
 import dev.stevanoac.builder.ai.provider.Provider;
 import dev.stevanoac.builder.ai.request.DesignRequest;
 import dev.stevanoac.builder.chat.Chat;
+import dev.stevanoac.builder.design.BlockNames;
 import dev.stevanoac.builder.design.Blueprint;
 import dev.stevanoac.builder.design.Picture;
 import dev.stevanoac.builder.design.Sizes;
@@ -57,8 +58,10 @@ import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.BitSet;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -67,6 +70,7 @@ import java.util.IntSummaryStatistics;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -76,7 +80,7 @@ import java.util.function.IntPredicate;
 import java.util.logging.Level;
 import java.util.stream.Collectors;
 
-/** /build &lt;description&gt;, --ref, improve, cancel, undo, save and retry. Everything here runs on the main thread; only the web request doesn't. */
+/** /build &lt;description&gt;, --ref, --blocks, improve, cancel, undo, save and retry. Everything here runs on the main thread; only the web request doesn't. */
 @Command(name = "build", permission = "builder.build", description = "Design and place a build with AI")
 public final class BuildCommand {
 
@@ -98,6 +102,8 @@ public final class BuildCommand {
     private final Map<UUID, Oversized> oversized = new HashMap<>();
     private final Map<UUID, BiConsumer<Player, String>> lastRequest = new HashMap<>();
     private final History history;
+    private final BlockNames names;
+    private final BlockMenu menu;
 
     public BuildCommand(JavaPlugin plugin, Models models, Designer designer, ObjectFolder objects, ReferenceFolder references,
                  History history, Usage usage, Set<UUID> debugging) {
@@ -109,6 +115,15 @@ public final class BuildCommand {
         this.history = history;
         this.usage = usage;
         this.debugging = debugging;
+        // Full blocks that stay where they are first, so they win when several fit equally well.
+        names = new BlockNames(Arrays.stream(Material.values())
+                .filter(type -> !type.isLegacy() && type.isBlock() && !type.isAir())
+                .filter(type -> type.isItem() || type.name().contains("_WALL_"))
+                .sorted(Comparator.comparing((Material type) -> !type.isOccluding() || type.hasGravity())
+                        .thenComparing(type -> type.name().length()).thenComparing(Material::name))
+                .map(type -> type.getKey().getKey()).toList(), BuildCommand::isRealBlock);
+        menu = new BlockMenu(plugin, names, history::last, this::swap);
+        Bukkit.getPluginManager().registerEvents(menu, plugin);
     }
 
     @Help(command = "build")
@@ -195,8 +210,59 @@ public final class BuildCommand {
         design(player, build.model(), build.idea(), build.target(), build.feedback(), true);
     }
 
-    /** Removes every progress bar, for when the plugin stops. */
+    @Command(name = "--blocks", description = "Change blocks the AI got wrong")
+    public void blocks(Player player) {
+        menu.open(player);
+    }
+
+    /** Uses {@code block} where the AI wanted {@code wanted}, except where the player or someone else changed the build since. */
+    private void swap(Player player, String wanted, String block) {
+        UUID id = player.getUniqueId();
+        if (jobs.containsKey(id)) {
+            Chat.info(player, "Wait until the design is finished, or stop it with /build cancel.");
+            return;
+        }
+        Placed old = history.last(id);
+        Blueprint blueprint = old.design().blueprint().replace(wanted, block, names);
+        Placed build = new Placed(old.world(), old.improves(), old.idea(), new Design(old.design().json(), blueprint),
+                old.x(), old.y(), old.z(), old.before());
+        try {
+            World world = world(build.world());
+            List<BlockState> was = states(old), now = states(build);
+            BitSet covered = history.covered(id);
+            Set<BlockVector3> kept = holdingItems(old, covered).keySet();
+            BitSet changing = new BitSet();
+            Set<BlockVector3> left = new LinkedHashSet<>();
+            for (int i = 0; i < now.size(); i++) {
+                String instead = blueprint.voxels().get(i).instead();
+                if (instead == null || !BlockNames.id(instead).equals(wanted) || covered.get(i)) {
+                    continue;
+                }
+                BlockVector3 at = at(build, i);
+                if (kept.contains(at)) {
+                    left.add(at);
+                } else if (world.getBlock(at).getBlockType().equals(was.get(i).getBlockType())) {
+                    changing.set(i);
+                }
+            }
+            // Recorded first, so undo knows about it even if placing fails halfway.
+            history.replaceLast(id, build, (i, seen) -> now.get(i).equals(was.get(i)) || seen.contains("|")
+                    || !BlockNames.id(seen).equals(BlockNames.id(was.get(i).getAsString())) ? seen : now.get(i).getAsString());
+            set(build, now, changing::get);
+            report(id, player.getName() + " changed " + changing.cardinality() + " blocks from " + wanted + " to " + block);
+            Chat.success(player, "Changed " + (changing.cardinality() == 1 ? "1 block" : changing.cardinality() + " blocks") + " to " + block + ".");
+            tellLeft(player, left);
+        } catch (BuildException e) {
+            Chat.error(player, e.getMessage());
+        } catch (WorldEditException | RuntimeException e) {
+            plugin.getLogger().log(Level.SEVERE, "Changing blocks failed", e);
+            Chat.error(player, "Something broke while changing the blocks: " + e + ". Details are in the console.");
+        }
+    }
+
+    /** Removes every progress bar and window, for when the plugin stops. */
     public void close() {
+        menu.close();
         jobs.values().forEach(Job::end);
     }
 
@@ -223,19 +289,21 @@ public final class BuildCommand {
     }
 
     /**
-     * Designs something new, or a better version of {@code target} if that isn't null. {@code sizeAgreed} means the player
+     * Designs something new, or a better version of {@code improved} if that isn't null. {@code sizeAgreed} means the player
      * already chose what to do about a size over the limit.
      */
-    private void design(Player player, String model, Idea idea, Placed target, String feedback, boolean sizeAgreed) {
+    private void design(Player player, String model, Idea idea, Placed improved, String feedback, boolean sizeAgreed) {
         UUID id = player.getUniqueId();
         if (jobs.containsKey(id)) {
             Chat.info(player, "Still working on your last build. Stop it with /build cancel.");
             return;
         }
-        if (target != null && !isLast(id, target)) {
+        if (improved != null && !isLast(id, improved)) {
             Chat.info(player, "That isn't your last build anymore, so it can't be improved.");
             return;
         }
+        // Its blocks may have been changed since.
+        Placed target = improved == null ? null : history.last(id);
 
         if (Models.isChatGpt(model) && !player.hasPermission("builder.admin")) {
             Chat.error(player, "Only admins can build with ChatGPT, because it uses the owner's plan.");
@@ -277,12 +345,12 @@ public final class BuildCommand {
                 .thenCompose(saved -> job.send(() -> designer.design(provider,
                                 new DesignRequest(model, idea.description(), maxSize, maxBlocks, saved,
                                         revision(target, feedback), references(id, idea.reference())),
-                                progress(id, model, job), line -> announce(id, line)))
+                                progress(id, model, job, saved.keySet()), line -> announce(id, line)))
                         // Still on the background thread: working out the shapes of a big design would freeze the server.
                         .thenApply(answer -> {
                             job.step("Checking the design");
                             try {
-                                return new Design(answer, Blueprint.parse(answer, maxSize, maxBlocks, saved, BuildCommand::isRealBlock));
+                                return new Design(answer, Blueprint.parse(answer, maxSize, maxBlocks, saved, names));
                             } catch (BuildException e) {
                                 throw new CompletionException(e);
                             }
@@ -291,9 +359,16 @@ public final class BuildCommand {
                         finish(id, job, model, idea, target, feedback, origin, facing, design, error)));
     }
 
-    private Progress progress(UUID id, String model, Job job) {
+    private Progress progress(UUID id, String model, Job job, Set<String> objects) {
         job.step("Waiting for " + model);
+        BlockNames.Reader written = new BlockNames.Reader();
         return new Progress() {
+            @Override
+            public void wrote(String piece) {
+                written.add(piece).stream().filter(name -> !objects.contains(name)).map(names::explain)
+                        .filter(Objects::nonNull).forEach(line -> report(id, line));
+            }
+
             @Override
             public void accept(String line) {
                 report(id, line);
@@ -331,15 +406,16 @@ public final class BuildCommand {
         }
     }
 
-    private static DesignRequest.Revision revision(Placed target, String feedback) {
-        return target == null ? null : new DesignRequest.Revision(target.design().json(), feedback,
+    private DesignRequest.Revision revision(Placed target, String feedback) {
+        return target == null ? null : new DesignRequest.Revision(
+                names.corrected(target.design().blueprint(), target.design().json()), feedback,
                 Picture.views(target.design().blueprint().voxels(), BuildCommand::colour));
     }
 
-    /** Compares designs, because what was before a build changes when a build below it is removed. */
+    /** Compares the AI's answers, because the rest can change: its blocks, and what was there before it. */
     private boolean isLast(UUID id, Placed build) {
         Placed last = history.last(id);
-        return last != null && last.design() == build.design();
+        return last != null && last.design().json().equals(build.design().json());
     }
 
     private void finish(UUID id, Job job, String model, Idea idea, Placed target, String feedback, Location origin,
@@ -397,6 +473,11 @@ public final class BuildCommand {
                     + (System.nanoTime() - started) / 1_000_000 + " ms");
             Chat.built(player, blueprint.name(), player.hasPermission("builder.admin"));
             tellLeft(player, left);
+            List<Blueprint.Replacement> replacements = blueprint.replacements();
+            if (!replacements.isEmpty()) {
+                // Debug already showed each one.
+                Chat.replaced(player, replacements, !debugging.contains(id));
+            }
         } catch (BuildException e) {
             fail(player, e.getMessage());
         } catch (WorldEditException | RuntimeException e) {
@@ -509,11 +590,16 @@ public final class BuildCommand {
 
     /** Places the build's blocks, except where {@code kept} blocks are. */
     private static void putBlocks(Placed build, Set<BlockVector3> kept) throws BuildException, WorldEditException {
+        set(build, states(build), i -> !kept.contains(at(build, i)));
+    }
+
+    /** What each voxel looks like in the world. */
+    private static List<BlockState> states(Placed build) {
         Map<BlockLook, BlockState> states = new HashMap<>();
-        set(build, build.design().blueprint().voxels().stream()
+        return build.design().blueprint().voxels().stream()
                 .map(voxel -> states.computeIfAbsent(
                         new BlockLook(voxel.block(), voxel.flipX(), voxel.flipZ(), voxel.turns()), BlockLook::state))
-                .toList(), i -> !kept.contains(at(build, i)));
+                .toList();
     }
 
     /**

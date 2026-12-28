@@ -8,33 +8,39 @@ import dev.stevanoac.builder.error.BuildException;
 import dev.stevanoac.builder.error.TooBigException;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
-import java.util.function.Predicate;
-import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 
 /** A checked design: one voxel per position, in placing order. */
 public record Blueprint(String name, List<Voxel> voxels, int parts) {
 
-    // Blocks that run commands, spawn things, teleport, or cause damage that undo can't reverse.
-    private static final Pattern FORBIDDEN = Pattern.compile(
-            ".*(command_block|structure_block|jigsaw|test_block|test_instance|portal|gateway|spawner|infested|lava|tnt).*"
-                    + "|fire|soul_fire|moving_piston");
-
     private static final long MAX_SCANNED = 50_000_000;
     private static final String INCOMPLETE = "The AI's answer wasn't a complete design. Try again.";
 
-    /** Turn first, then flip. turns = clockwise quarter turns seen from above, 0-3. */
-    public record Voxel(int x, int y, int z, String block, boolean flipX, boolean flipZ, int turns) {}
+    /**
+     * Turn first, then flip. turns = clockwise quarter turns seen from above, 0-3. {@code instead} is what the AI asked
+     * for if that couldn't be used, or null.
+     */
+    public record Voxel(int x, int y, int z, String block, boolean flipX, boolean flipZ, int turns, String instead) {
+
+        public Voxel(int x, int y, int z, String block, boolean flipX, boolean flipZ, int turns) {
+            this(x, y, z, block, flipX, flipZ, turns, null);
+        }
+    }
+
+    /** A block the AI asked for that couldn't be used, what is there now, and in how many places. Names without states. */
+    public record Replacement(String wanted, String used, int count) {}
 
     private record Spec(Part part, Assembly.Copies copies, List<String> blocks, long seed) {}
 
     public static Blueprint parse(String json, int maxSize, long maxBlocks, Map<String, SavedObject> objects,
-                           Predicate<String> isRealBlock) throws BuildException {
+                           BlockNames names) throws BuildException {
         String name, problem;
         int sizeX, sizeY, sizeZ;
         List<Spec> specs = new ArrayList<>();
@@ -65,7 +71,7 @@ public record Blueprint(String name, List<Voxel> voxels, int parts) {
             throw new TooBigException(max(sizeX, sizeY, sizeZ), maxSize);
         }
 
-        Palette palette = new Palette(isRealBlock);
+        Map<String, BlockNames.Match> palette = new HashMap<>();
         Assembly assembly = new Assembly(sizeX, sizeZ);
         long written = 0, scanned = 0;
         for (Spec spec : specs) {
@@ -84,10 +90,6 @@ public record Blueprint(String name, List<Voxel> voxels, int parts) {
             SavedObject object = null;
             if (part.shape() == Part.Shape.OBJECT) {
                 object = find(spec.blocks, objects);
-            } else {
-                for (String block : spec.blocks) {
-                    palette.require(block);
-                }
             }
             scanned += object == null ? part.scanned() : object.cells().size();
             if (scanned > MAX_SCANNED) {
@@ -104,21 +106,38 @@ public record Blueprint(String name, List<Voxel> voxels, int parts) {
                     throw new TooBigException(max(x + width, y + object.sizeY(), z + depth), maxSize);
                 }
                 checkCopied(spec, x, x + width - 1, z, z + depth - 1, sizeX, sizeZ);
-                place(object, turns, x, y, z, palette, cells);
+                place(object, turns, x, y, z, names, palette, cells);
             } else if (part.shape().compareTo(Part.Shape.LINE) > 0) {
                 Nature.grow(part, spec.blocks, random,
-                        (x, y, z, block) -> cells.add(x, y, z, palette.require(block), 0));
+                        (x, y, z, block) -> cells.add(x, y, z, palette.computeIfAbsent(block, names::find), 0));
             } else {
-                List<String> blocks = new ArrayList<>();
-                for (String block : spec.blocks) {
-                    blocks.add(palette.require(block));
-                }
+                List<BlockNames.Match> blocks = spec.blocks.stream().map(block -> palette.computeIfAbsent(block, names::find)).toList();
                 part.forEachCell((x, y, z) -> cells.add(x, y, z, blocks.get(random.nextInt(blocks.size())), 0));
             }
             written += (long) cells.list.size() * spec.copies.count();
             assembly.add(part, cells.list, spec.copies);
         }
         return new Blueprint(name, assembly.voxels(), specs.size());
+    }
+
+    /** The blocks that couldn't be used, most common first. */
+    public List<Replacement> replacements() {
+        Map<String, Replacement> found = new LinkedHashMap<>();
+        for (Voxel voxel : voxels) {
+            if (voxel.instead != null) {
+                found.merge(BlockNames.id(voxel.instead), new Replacement(BlockNames.id(voxel.instead), BlockNames.id(voxel.block), 1),
+                        (a, b) -> new Replacement(a.wanted, a.used, a.count + 1));
+            }
+        }
+        return found.values().stream().sorted(Comparator.comparingInt(Replacement::count).reversed()).toList();
+    }
+
+    /** Uses {@code block} wherever the AI asked for {@code wanted}. */
+    public Blueprint replace(String wanted, String block, BlockNames names) {
+        Map<String, String> fitted = new HashMap<>();
+        return new Blueprint(name, voxels.stream().map(v -> v.instead == null || !BlockNames.id(v.instead).equals(wanted) ? v
+                : new Voxel(v.x, v.y, v.z, fitted.computeIfAbsent(v.instead, from -> names.fit(block, from)),
+                        v.flipX, v.flipZ, v.turns, v.instead)).toList(), parts);
     }
 
     /** One part's cells before copying, stopped as soon as they pass the block limit. */
@@ -131,65 +150,11 @@ public record Blueprint(String name, List<Voxel> voxels, int parts) {
             this.maxBlocks = maxBlocks;
         }
 
-        void add(int x, int y, int z, String block, int turns) throws BuildException {
+        void add(int x, int y, int z, BlockNames.Match block, int turns) throws BuildException {
             if (list.size() >= room) {
                 throw new BuildException("The AI's design used more than " + maxBlocks + " blocks. Ask for something smaller.");
             }
-            list.add(new Voxel(x, y, z, block, false, false, turns));
-        }
-    }
-
-    /** Checks each distinct block id once and keeps leaves from decaying. */
-    private static final class Palette {
-        // Null means the block isn't allowed.
-        private final Map<String, String> ids = new HashMap<>();
-        private final Predicate<String> isRealBlock;
-
-        Palette(Predicate<String> isRealBlock) {
-            this.isRealBlock = isRealBlock;
-        }
-
-        String usable(String block) {
-            if (!ids.containsKey(block)) {
-                String kept = persistent(block);
-                ids.put(block, !forbidden(block) && isRealBlock.test(kept) ? kept : null);
-            }
-            return ids.get(block);
-        }
-
-        String require(String block) throws BuildException {
-            String usable = usable(block);
-            if (usable != null) {
-                return usable;
-            }
-            if (forbidden(block)) {
-                throw new BuildException("The AI tried to use a blocked block: " + block + ". Nothing was built.");
-            }
-            throw new BuildException("The AI used a block that doesn't exist: " + block + ". Try again.");
-        }
-
-        private static boolean forbidden(String block) {
-            return FORBIDDEN.matcher(id(block).replaceFirst("^minecraft:", "")).matches();
-        }
-
-        private static String id(String block) {
-            return block.replaceFirst("\\[.*", "");
-        }
-
-        private static String persistent(String block) {
-            if (!id(block).endsWith("_leaves")) {
-                return block;
-            }
-            if (block.contains("persistent=")) {
-                return block.replace("persistent=false", "persistent=true");
-            }
-            if (!block.contains("[")) {
-                return block + "[persistent=true]";
-            }
-            if (block.endsWith("[]")) {
-                return block.replace("[]", "[persistent=true]");
-            }
-            return block.replaceFirst("]$", ",persistent=true]");
+            list.add(new Voxel(x, y, z, block.block(), false, false, turns, block.instead()));
         }
     }
 
@@ -214,11 +179,12 @@ public record Blueprint(String name, List<Voxel> voxels, int parts) {
         };
     }
 
-    private static void place(SavedObject object, int turns, int x, int y, int z, Palette palette, Cells cells)
-            throws BuildException {
+    private static void place(SavedObject object, int turns, int x, int y, int z, BlockNames names,
+                              Map<String, BlockNames.Match> palette, Cells cells) throws BuildException {
         for (SavedObject.Cell cell : object.cells()) {
-            String block = palette.usable(cell.block());
-            if (block == null) {
+            BlockNames.Match block = palette.computeIfAbsent(cell.block(), names::find);
+            if (block.instead() != null) {
+                // The user's own file, so nothing is made up for it.
                 continue;
             }
             int dx = cell.x(), dz = cell.z(), width = object.sizeX(), depth = object.sizeZ();
@@ -258,11 +224,14 @@ public record Blueprint(String name, List<Voxel> voxels, int parts) {
         if (blocks.isEmpty()) {
             throw new IllegalArgumentException("blocks");
         }
+        // Everything but the blocks, so changing those keeps the shapes and mixes.
+        JsonObject layout = part.deepCopy();
+        layout.remove("blocks");
         return new Spec(
                 new Part(shape, direction, hollow.getAsBoolean(),
                         whole(part, "x1"), whole(part, "y1"), whole(part, "z1"),
                         whole(part, "x2"), whole(part, "y2"), whole(part, "z2")),
-                Assembly.Copies.valueOf(word(part, "copies")), blocks, part.toString().hashCode() * 0x9E3779B97F4A7C15L);
+                Assembly.Copies.valueOf(word(part, "copies")), blocks, layout.toString().hashCode() * 0x9E3779B97F4A7C15L);
     }
 
     private static int whole(JsonObject object, String key) {

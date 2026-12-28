@@ -1,5 +1,6 @@
 package dev.stevanoac.builder.chat;
 
+import dev.stevanoac.builder.design.Blueprint;
 import dev.stevanoac.builder.design.SavedObject;
 import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.text.Component;
@@ -82,6 +83,24 @@ public final class Chat {
         to.sendMessage(line);
     }
 
+    /** Which blocks couldn't be used. {@code all} also lists them, for players who haven't seen that yet. */
+    public static void replaced(Audience to, List<Blueprint.Replacement> replacements, boolean all) {
+        if (all) {
+            info(to, "Some blocks don't exist or aren't allowed, so I used others:");
+            for (Blueprint.Replacement one : replacements.subList(0, Math.min(10, replacements.size()))) {
+                to.sendMessage(Component.text()
+                        .append(Component.text("  " + one.wanted() + " → ", NamedTextColor.GRAY))
+                        .append(Component.text(one.used(), NamedTextColor.WHITE)));
+            }
+            if (replacements.size() > 10) {
+                to.sendMessage(Component.text("  and " + (replacements.size() - 10) + " more", NamedTextColor.GRAY));
+            }
+        }
+        to.sendMessage(Component.text("[Change blocks]", ACCENT)
+                .clickEvent(ClickEvent.runCommand("/build --blocks"))
+                .hoverEvent(Component.text("Pick other blocks yourself. Doesn't use the AI.")));
+    }
+
     public static void saved(Audience to, String name) {
         success(to, "Saved as \"" + name + "\". You can now ask for it in builds.");
         to.sendMessage(Component.text("[Describe it]", ACCENT)
@@ -97,6 +116,7 @@ public final class Chat {
         command(to, "/build <description>", "Design and place a build", ClickEvent.suggestCommand("/build "));
         command(to, "/build --ref <folder> <description>", "Follow the style of your references", ClickEvent.suggestCommand("/build --ref "));
         command(to, "/build improve <what to change>", "Fix or change your last build", ClickEvent.suggestCommand("/build improve "));
+        command(to, "/build --blocks", "Change blocks the AI got wrong", ClickEvent.runCommand("/build --blocks"));
         command(to, "/build cancel", "Stop the design being made", ClickEvent.runCommand("/build cancel"));
         command(to, "/build undo", "Remove your last build", ClickEvent.runCommand("/build undo"));
         command(to, "/build save <name>", "Keep your last build as an object", ClickEvent.suggestCommand("/build save "));

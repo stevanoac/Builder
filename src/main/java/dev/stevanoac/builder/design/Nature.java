@@ -222,7 +222,7 @@ final class Nature {
         }
     }
 
-    private static boolean isTrunk(String block) {
+    static boolean isTrunk(String block) {
         String id = id(block);
         return id.endsWith("_log") || id.endsWith("_wood") || id.endsWith("_stem") || id.endsWith("_hyphae")
                 || id.equals("bamboo_block");

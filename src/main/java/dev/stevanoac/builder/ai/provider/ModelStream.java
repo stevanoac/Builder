@@ -175,6 +175,7 @@ public final class ModelStream {
             int from = Math.max(0, text.length() - Sizes.OVERLAP);
             text.append(delta);
             request.check(text.substring(from));
+            log.wrote(delta);
             if (now - lastProgress >= Duration.ofSeconds(10).toNanos()) {
                 log.accept("Still writing: " + text.length() + " characters so far.");
                 lastProgress = now;

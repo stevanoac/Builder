@@ -49,6 +49,7 @@ public final class Prompt {
             - Use at most %2$d blocks in total. Mirrored copies count.
             - Use real block IDs such as "stone_bricks" or "oak_log". Add states when direction matters,
               such as "oak_stairs[facing=north,half=bottom]" or "oak_log[axis=x]".
+            - Some blocks have new names: use "iron_chain", "short_grass" and "dirt_path", not "chain", "grass" and "grass_path".
             - Stairs climb toward their "facing". For a stair roof, use a hollow ramp as high as it is deep, with stairs
               facing the same way as the ramp, then mirror it for the other side.
             - Doors and other two-block-tall blocks need both halves, such as "oak_door[half=lower]" and "oak_door[half=upper]".

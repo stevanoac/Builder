@@ -71,7 +71,7 @@ final class Assembly {
             int lift = lift(part, copy, moved, lowest);
             for (Blueprint.Voxel v : moved) {
                 placed.putIfAbsent(new Position(v.x(), v.y() + lift, v.z()),
-                        new Blueprint.Voxel(v.x(), v.y() + lift, v.z(), v.block(), v.flipX(), v.flipZ(), v.turns()));
+                        new Blueprint.Voxel(v.x(), v.y() + lift, v.z(), v.block(), v.flipX(), v.flipZ(), v.turns(), v.instead()));
             }
         }
         placed.forEach((at, v) -> {
@@ -107,7 +107,7 @@ final class Assembly {
         };
         return new Blueprint.Voxel(copy.flipX ? sizeX - 1 - turnedX : turnedX, cell.y(),
                 copy.flipZ ? sizeZ - 1 - turnedZ : turnedZ, cell.block(),
-                copy.flipX, copy.flipZ, (cell.turns() + copy.turns) % 4);
+                copy.flipX, copy.flipZ, (cell.turns() + copy.turns) % 4, cell.instead());
     }
 
     /** How far this copy moves up or down to stand on the ground. */

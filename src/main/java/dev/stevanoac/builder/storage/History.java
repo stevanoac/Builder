@@ -98,17 +98,31 @@ public final class History implements AutoCloseable {
         return newestFirst == null ? null : newestFirst.peekFirst();
     }
 
+    /** Changes what a block of a build on top saw below it: the index of the block in the build below, and what it saw. */
+    public interface Below {
+        String now(int index, String seen);
+    }
+
     /** Which blocks of the player's newest build are under someone else's newer build, as indexes of its voxels. */
     public BitSet covered(UUID player) {
-        return cover(player, false);
+        return cover(player, null);
     }
 
     /** Makes the builds on top of the player's newest one remember what was below it, so it can be removed from under them. */
     public void handDown(UUID player) {
-        cover(player, true);
+        Placed below = last(player);
+        cover(player, (index, seen) -> below.before().get(index));
     }
 
-    private BitSet cover(UUID player, boolean handDown) {
+    /** Changes the player's newest build, and what the builds on top of it remember of it. */
+    public void replaceLast(UUID player, Placed build, Below below) {
+        cover(player, below);
+        Saved saved = newest(player);
+        saved.build = build;
+        queue(() -> write(file(player, saved.number), build));
+    }
+
+    private BitSet cover(UUID player, Below change) {
         loading.join();
         BitSet covered = new BitSet();
         Saved below = newest(player);
@@ -135,11 +149,13 @@ public final class History implements AutoCloseable {
                 // Only the lowest build on top saw this block. The ones above it saw that build.
                 if (index != null && !covered.get(index)) {
                     covered.set(index);
-                    before.set(i, below.build.before().get(index));
-                    changed = true;
+                    if (change != null) {
+                        String now = change.now(index, before.get(i));
+                        changed |= !now.equals(before.set(i, now));
+                    }
                 }
             }
-            if (handDown && changed) {
+            if (changed) {
                 Placed old = saved.build;
                 Placed build = new Placed(old.world(), old.improves(), old.idea(), old.design(), old.x(), old.y(), old.z(), before);
                 saved.build = build;

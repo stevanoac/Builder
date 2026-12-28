@@ -210,6 +210,24 @@ class HistoryTest {
     }
 
     @Test
+    void changedBlocksAreSavedAndRememberedByTheBuildOnTop() {
+        List<Blueprint.Voxel> voxels = List.of(new Blueprint.Voxel(0, 0, 0, "minecraft:dirt", false, false, 0, "marble[axis=y]"),
+                new Blueprint.Voxel(1, 0, 0, "minecraft:dirt", false, false, 0, "marble[axis=y]"));
+        try (History history = open()) {
+            history.push(PLAYER, row(0, 1, false, "grass"));
+            history.push(OTHER, row(1, 2, false, "stone"));
+            Placed old = history.last(PLAYER);
+            history.replaceLast(PLAYER, new Placed(old.world(), false, old.idea(),
+                    new Placed.Design("{}", new Blueprint("row", voxels, 1)), 0, 0, 0, old.before()), (i, seen) -> seen + i);
+        }
+        try (History history = open()) {
+            assertEquals(voxels, history.last(PLAYER).design().blueprint().voxels());
+            assertEquals(List.of("grass", "grass"), history.last(PLAYER).before());
+            assertEquals(List.of("stone1", "stone"), history.last(OTHER).before());
+        }
+    }
+
+    @Test
     void removingACoveredBuildHandsDownWhatWasBelowIt() {
         UUID third = new UUID(7, 8);
         try (History history = open()) {

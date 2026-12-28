@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -25,7 +26,11 @@ class BlueprintTest {
     }
 
     private static Blueprint parse(String... parts) throws BuildException {
-        return Blueprint.parse(design(parts), 10, 200, Map.of(), block -> !block.equals("not_a_block"));
+        return Blueprint.parse(design(parts), 10, 200, Map.of(), names(block -> !block.equals("not_a_block")));
+    }
+
+    private static BlockNames names(Predicate<String> isRealBlock) {
+        return new BlockNames(List.of("stone", "stone_bricks", "oak_stairs", "oak_planks", "oak_log", "oak_leaves", "dirt"), isRealBlock);
     }
 
     private static String part(String shape, String corners, String copies, String... blocks) {
@@ -95,10 +100,44 @@ class BlueprintTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"lava", "minecraft:lava[level=0]", "TNT", "repeating_command_block", "fire", "nether_portal", "not_a_block"})
-    void rejectsDangerousAndUnknownBlocks(String block) {
-        assertThrows(BuildException.class, () -> parse(box("0,0,0,0,0,0", block)));
-        // Listed but possibly never picked still counts.
-        assertThrows(BuildException.class, () -> parse(part("box", "0,0,0,0,0,0", "none", "stone", block)));
+    void replacesDangerousAndUnknownBlocks(String block) throws BuildException {
+        Blueprint blueprint = parse(part("box", "1,0,0,2,0,0", "mirror_x", block), box("0,1,0,0,1,0", "stone"));
+        String id = BlockNames.id(block);
+        assertEquals(List.of(new Blueprint.Replacement(id, id.equals("fire") ? "campfire" : "magenta_wool", 4)), blueprint.replacements());
+        assertTrue(blueprint.voxels().stream().noneMatch(v -> v.block().contains(id) && !v.block().equals("campfire")));
+    }
+
+    @Test
+    void changesOnlyReplacedBlocks() throws BuildException {
+        BlockNames names = names(block -> block.matches("(oak_stairs|stone)(\\[facing=\\w+])?|stone_bricks|oak_planks"));
+        String json = design(part("box", "0,0,0,3,0,0", "none", "marble_stairs[facing=north]"), box("0,1,0,3,1,0", "oak_stairs[facing=north]"));
+        Blueprint before = Blueprint.parse(json, 10, 200, Map.of(), names);
+        assertEquals(Set.of("oak_stairs[facing=north]"), before.voxels().stream().map(Blueprint.Voxel::block).collect(Collectors.toSet()));
+        Blueprint after = before.replace("marble_stairs", "stone", names);
+        assertEquals(List.of(new Blueprint.Replacement("marble_stairs", "stone", 4)), after.replacements());
+        assertEquals(4, after.voxels().stream().filter(v -> v.block().equals("oak_stairs[facing=north]") && v.y() == 1).count());
+        // Improving starts from the blocks that are there, and keeps the ones chosen on purpose.
+        Blueprint improved = Blueprint.parse(names.corrected(after, json), 10, 200, Map.of(), names);
+        assertEquals(List.of(), improved.replacements());
+        assertEquals(after.voxels().stream().map(Blueprint.Voxel::block).toList(), improved.voxels().stream().map(Blueprint.Voxel::block).toList());
+    }
+
+    @Test
+    void improvingKeepsTreesWhole() throws BuildException {
+        BlockNames names = names(block -> !block.contains("mahogany"));
+        String json = design(part("tree", "1,0,1,5,6,5", "none", "mahogany_log", "mahogany_leaves"));
+        Blueprint tree = Blueprint.parse(json, 10, 200, Map.of(), names);
+        assertEquals(2, tree.replacements().size());
+        String corrected = names.corrected(tree.replace("mahogany_log", "stone", names).replace("mahogany_leaves", "dirt", names), json);
+        assertTrue(corrected.contains("\"mahogany_log\",\"dirt\""), corrected);
+        assertTrue(names.corrected(tree, json).contains("\"oak_log\",\"oak_leaves[persistent=true]\""));
+    }
+
+    @Test
+    void replacingABlockKeepsTheMix() throws BuildException {
+        Blueprint wrong = parse(part("box", "0,0,0,5,3,3", "none", "stone", "not_a_block"));
+        Blueprint right = parse(part("box", "0,0,0,5,3,3", "none", "stone", "dirt"));
+        assertEquals(wrong.voxels().stream().map(v -> v.instead() == null).toList(), right.voxels().stream().map(v -> v.block().equals("stone")).toList());
     }
 
     @Test
@@ -134,7 +173,7 @@ class BlueprintTest {
     @Test
     void limitsCellsScanned() {
         String big = "{\"name\":\"x\",\"size_x\":400,\"size_z\":400,\"parts\":[" + box("0,0,0,399,399,399", "stone") + "]}";
-        BuildException e = assertThrows(BuildException.class, () -> Blueprint.parse(big, 400, 100, Map.of(), block -> true));
+        BuildException e = assertThrows(BuildException.class, () -> Blueprint.parse(big, 400, 100, Map.of(), names(block -> true)));
         assertTrue(e.getMessage().contains("too complicated"), e.getMessage());
     }
 
@@ -152,7 +191,7 @@ class BlueprintTest {
             bad.add(good.replace(change[0], change[1]));
         }
         for (String json : bad) {
-            BuildException e = assertThrows(BuildException.class, () -> Blueprint.parse(json, 10, 200, Map.of(), block -> true), json);
+            BuildException e = assertThrows(BuildException.class, () -> Blueprint.parse(json, 10, 200, Map.of(), names(block -> true)), json);
             assertTrue(e.getMessage().contains("wasn't a complete design"), json);
         }
     }
@@ -160,7 +199,7 @@ class BlueprintTest {
     @Test
     void passesOnWhyNothingWasDesigned() {
         String json = "{\"problem\":\" I can't. \",\"name\":\"\",\"size_x\":0,\"size_z\":0,\"parts\":[]}";
-        BuildException e = assertThrows(BuildException.class, () -> Blueprint.parse(json, 10, 200, Map.of(), block -> true));
+        BuildException e = assertThrows(BuildException.class, () -> Blueprint.parse(json, 10, 200, Map.of(), names(block -> true)));
         assertEquals("The AI didn't design this. It said: I can't.", e.getMessage());
     }
 
@@ -169,7 +208,7 @@ class BlueprintTest {
         BuildException empty = assertThrows(BuildException.class, () -> parse());
         assertTrue(empty.getMessage().contains("was empty"));
         String wide = design(box("0,0,0,0,0,0", "stone")).replace("\"size_x\":8", "\"size_x\":11");
-        BuildException big = assertThrows(BuildException.class, () -> Blueprint.parse(wide, 10, 200, Map.of(), block -> true));
+        BuildException big = assertThrows(BuildException.class, () -> Blueprint.parse(wide, 10, 200, Map.of(), names(block -> true)));
         assertTrue(big.getMessage().contains("bigger than"));
     }
 
@@ -178,7 +217,7 @@ class BlueprintTest {
 
     private static Blueprint build(int size, Map<String, SavedObject> objects, String... parts) throws BuildException {
         String json = design(parts).replace("\"size_x\":8,\"size_z\":6", "\"size_x\":" + size + ",\"size_z\":" + size);
-        return Blueprint.parse(json, 32, 20_000, objects, block -> !block.startsWith("not_a_block"));
+        return Blueprint.parse(json, 32, 20_000, objects, names(block -> !block.startsWith("not_a_block")));
     }
 
     private static String object(String corners, String direction, String copies, String name) {
@@ -253,7 +292,7 @@ class BlueprintTest {
         assertFails("bigger than 32", () -> build(32, objects, object("30,0,31,30,0,31", "up", "none", "bench")));
         assertFails("copied something outside", () -> build(8, objects, object("7,0,0,7,0,0", "up", "mirror_x", "bench")));
         assertFails("more than 1 blocks", () -> Blueprint.parse(design(object("0,0,0,0,0,0", "up", "none", "bench")),
-                10, 1, objects, block -> true));
+                10, 1, objects, names(block -> true)));
     }
 
     @Test
@@ -277,7 +316,7 @@ class BlueprintTest {
     void keepsLeavesFromDecaying(String given, String placed) throws BuildException {
         List<String> tested = new ArrayList<>();
         String box = box("0,0,0,1,0,0", given);
-        Blueprint blueprint = Blueprint.parse(design(box, box), 10, 200, Map.of(), tested::add);
+        Blueprint blueprint = Blueprint.parse(design(box, box), 10, 200, Map.of(), names(tested::add));
         assertEquals(placed, blueprint.voxels().getFirst().block());
         assertEquals(List.of(placed), tested);
     }
@@ -342,6 +381,6 @@ class BlueprintTest {
         assertFails("more than 200 blocks", () -> parse(part("terrain", "0,0,0,7,9,5", "mirror_x", "stone")));
         String huge = "{\"name\":\"x\",\"size_x\":400,\"size_z\":400,\"parts\":["
                 + part("terrain", "0,0,0,399,399,399", "none", "stone") + "]}";
-        assertFails("too complicated", () -> Blueprint.parse(huge, 400, 100, Map.of(), block -> true));
+        assertFails("too complicated", () -> Blueprint.parse(huge, 400, 100, Map.of(), names(block -> true)));
     }
 }

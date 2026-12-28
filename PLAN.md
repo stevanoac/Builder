@@ -123,17 +123,17 @@ References are for style, not for copying. Don't commit other people's images or
 
 ## Missing blocks (Phase 5.2)
 
-Today one wrong block name throws away the whole design. The case seen so far is `chain[axis=y]`: Minecraft renamed `chain` to `iron_chain`, but the AI still uses the old name. Upper and lower case were never the problem. Nothing here uses the AI again.
+Before this, one wrong block name threw away the whole design. The case seen so far is `chain[axis=y]`: Minecraft renamed `chain` to `iron_chain`, but the AI still uses the old name. Upper and lower case were never the problem. Nothing here uses the AI again.
 
-1. **Certain fixes:** renamed blocks (a short list, such as `chain` to `iron_chain` and `grass` to `short_grass`), and real blocks with a state that doesn't exist, which keep their valid states. Shown only in debug and the console. These also apply to `.schem` objects, where unknown blocks are skipped today. The AI is told the new names too.
+1. **Certain fixes:** renamed blocks (a short list, such as `chain` to `iron_chain` and `grass` to `short_grass`), and real blocks with a state that doesn't exist, which keep their valid states. Shown only in debug and the console. These also apply to `.schem` objects; other blocks there that can't be used are left out, as before. The AI is told the new names too.
 2. **Closest match:** otherwise the real block with the most similar name and the same type, so unknown stairs become other stairs. States such as direction are kept where they fit.
 3. **Placeholder:** if nothing is close, magenta wool, so it's easy to spot.
-4. **Forbidden blocks**, such as TNT and lava, are replaced the same way instead of cancelling the build. They can't be chosen in the menu either.
+4. **Forbidden blocks**, such as TNT and lava, are replaced the same way instead of cancelling the build. Fire becomes a campfire. They can't be chosen in the menu either.
 
-- **Messages:** in debug, each replacement shows as soon as the AI has written that part. Everyone else gets one message after the build, listing each missing block and what replaced it, with a [Change blocks] button.
-- **Menu:** a chest window with one item per replacement: the block that was used, "instead of ...", and how many there are. Clicking one offers suggested blocks, the blocks in your inventory and a search by name. The build changes right away.
+- **Messages:** in debug, each replacement shows as soon as the AI has written that part. Everyone else gets one message after the build, listing each missing block and what replaced it, with a [Change blocks] button (`/build --blocks`). In debug, only the button shows after the build.
+- **Menu:** a chest window with one item per replacement: the block that was used, "instead of ...", and how many there are. Clicking one offers suggested blocks, the blocks in your inventory and a search by name. The build changes right away, except where you changed the block yourself.
 - **Only the replaced spots change.** If the design also uses the same block on purpose, those stay. The build therefore has to remember which spots were replaced, and for what.
-- **Works with the rest:** swaps are saved with the build, so the menu still works after a restart. `/build undo` removes the whole build as usual. Containers holding items and blocks under someone else's newer build are left alone in the world. [Improve] tells the AI the blocks that were really used, so the wrong name doesn't come back.
+- **Works with the rest:** swaps are saved with the build, so the menu still works after a restart. `/build undo` removes the whole build as usual. Containers holding items and blocks under someone else's newer build are left alone in the world. [Improve] tells the AI the blocks that were really used, so the wrong name doesn't come back. The improved version then counts them as chosen on purpose, so the menu no longer lists them.
 - **Limit:** it works on your newest build. Phase 5.4's history window could open it for older ones.
 
 ## Settings (Phase 5.3)
