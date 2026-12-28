@@ -17,6 +17,7 @@ import com.sk89q.worldedit.world.block.BlockState;
 import com.sk89q.worldedit.world.block.BlockStateHolder;
 import dev.stevanoac.builder.ai.Designer;
 import dev.stevanoac.builder.ai.Models;
+import dev.stevanoac.builder.ai.Service;
 import dev.stevanoac.builder.ai.Progress;
 import dev.stevanoac.builder.ai.provider.Provider;
 import dev.stevanoac.builder.ai.request.DesignRequest;
@@ -356,8 +357,9 @@ public final class BuildCommand implements Listener {
         // Its blocks may have been changed since.
         Placed target = improved == null ? null : history.last(id);
 
-        if (Models.isChatGpt(model) && !player.hasPermission("builder.admin")) {
-            Chat.error(player, "Only admins can build with ChatGPT, because it uses the owner's plan.");
+        Service service = Service.of(model);
+        if (service.ownerPays() && !player.hasPermission("builder.admin")) {
+            Chat.error(player, "Only admins can build with " + service.title + ", because the owner pays for it.");
             return;
         }
 
@@ -447,7 +449,7 @@ public final class BuildCommand implements Listener {
                 onMainThread(() -> {
                     Player player = Bukkit.getPlayer(id);
                     if (player != null && debugging.on(player)) {
-                        Chat.usagePage(player, Models.isChatGpt(model));
+                        Chat.usagePage(player, Service.of(model));
                     }
                 });
             }
@@ -496,13 +498,14 @@ public final class BuildCommand implements Listener {
                     offerSize(player, new Oversized(model, idea, target, feedback, tooBig.size), maxSize());
                 }
                 if (cause instanceof UnavailableException && player != null) {
-                    if (Models.isChatGpt(model)) {
-                        Chat.manageUsage(player);
+                    if (Service.of(model).ownerPays()) {
+                        Chat.usagePage(player, Service.of(model));
                     }
                     Chat.offerModels(player, models.all().stream()
                             .filter(other -> !other.equalsIgnoreCase(model))
-                            .filter(other -> !Models.isChatGpt(other) || player.hasPermission("builder.admin"))
-                            .toList());
+                            .filter(other -> !Service.of(other).ownerPays() || player.hasPermission("builder.admin"))
+                            // With a few keys there can be dozens. /builder models has them all.
+                            .limit(8).toList());
                 }
             } else {
                 plugin.getLogger().log(Level.SEVERE, "Unexpected error while designing", cause);

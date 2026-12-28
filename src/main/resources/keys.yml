@@ -1,3 +1,11 @@
 # Your private API keys. Never share this file or upload it anywhere.
 # Get a free Gemini key at https://aistudio.google.com/apikey and paste it between the quotes.
 google: ""
+
+# These cost money for every build, so only admins can build with them. Leave the ones you don't use empty.
+# https://platform.claude.com/settings/keys
+anthropic: ""
+# https://platform.openai.com/api-keys
+openai: ""
+# https://opencode.ai/console. Its free models only work inside OpenCode itself, so this needs credit.
+opencode: ""

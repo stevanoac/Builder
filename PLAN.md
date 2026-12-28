@@ -8,13 +8,15 @@ Researched 2026-12-27. Provider rules change often, so recheck them when you rea
 
 ## Model access
 
-All three work as plain HTTPS calls from the plugin. No command-line tools needed, and no credits to buy.
+All of them work as plain HTTPS calls from the plugin. No command-line tools needed. The first three need no credits.
 
 | Provider | Route | Cost | Catches |
 |---|---|---|---|
 | Google | Free-tier Gemini API key from AI Studio | Free | Often overloaded (seen 2026-12-27). Free-tier prompts are used to improve Google's products. The top models (Carbon, Neon, 3.1 Pro) are paid only. |
 | OpenAI | [Sign in with ChatGPT, local app flow](https://developers.openai.com/siwc/token-sharing-open-source), which spends the plan's usage | Included in Plus | Preview feature. OpenCode appeared to use the plan on 2026-12-27. The offer lasts 4 months. Requires streaming requests. |
 | Anthropic | API key, paid by the [monthly API credit for Max](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans) | Included in Max | Claimable around 2027-01-02. Separate from Claude usage limits. Don't set the key as `ANTHROPIC_API_KEY` on the PC, or Claude Code will use it instead of the plan. |
+| OpenAI key | [Responses API](https://developers.openai.com/api/docs) | Paid per build | Untested with a real key. |
+| OpenCode key | [Zen](https://opencode.ai/docs/zen/), GPT and Claude models only | Paid per build | Untested with a real key. The free models only work inside OpenCode. |
 
 Never reuse Claude or Google subscription login tokens inside the plugin: both forbid it. Keys and logins are never committed.
 
@@ -34,7 +36,7 @@ Builder.java      starts the plugin and connects the pieces
 command/         /build and /builder, and their arguments
 chat/            how chat messages look
 ai/              choosing a model, retrying
-  provider/      Gemini, ChatGPT and its sign-in
+  provider/      Gemini, ChatGPT and its sign-in, and the services with a paid key
   request/       what the model is asked and how it must answer
 design/          checking a design and turning it into blocks, shapes, nature, drawings
 storage/         build history, objects, descriptions, references
@@ -74,8 +76,9 @@ Each phase ends in something that works and is pushed to GitHub.
 | 5.3.2. Clearer menus | Space between chat messages, the same layout for every menu item, both services in their own colours | Done |
 | 5.3.3. About | An About item with the plugin, your files, and all-time AI usage with tokens in and out | Done |
 | 5.4. Your builds | Outline before placing, history window, redo, building again elsewhere, debug that stays on, opening messages one by one | Done |
-| 5.5. Settings pages | Settings split into pages, a page of models for each service, and `/builder help` in pages with every command explained | Nobody has to guess what a `--` command does |
-| 6. Release (v1.0) | Claude, README, setup steps | Someone else could install it |
+| 5.5. Settings pages | Settings split into pages, a page of models for each service, and `/builder help` in pages with every command explained | Done |
+| 5.6. More services | OpenAI, Anthropic and OpenCode keys, help commands grouped by colour, README | A real key of each has built something (tested only against fake services so far) |
+| 6. Release (v1.0) | Licence, version 1.0, last check of the README | Someone else could install it |
 
 Phase 4a is the real test of quality. If improved builds are still weak, change the approach before adding more. Claude can move earlier once the API credit is claimed, since it only needs a key.
 

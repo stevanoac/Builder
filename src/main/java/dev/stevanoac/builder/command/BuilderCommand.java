@@ -3,9 +3,8 @@ package dev.stevanoac.builder.command;
 import dev.stevanoac.builder.ai.Designer;
 import dev.stevanoac.builder.ai.Models;
 import dev.stevanoac.builder.ai.Progress;
-import dev.stevanoac.builder.ai.provider.ChatGpt;
+import dev.stevanoac.builder.ai.Service;
 import dev.stevanoac.builder.ai.provider.ChatGptLogin;
-import dev.stevanoac.builder.ai.provider.Gemini;
 import dev.stevanoac.builder.ai.request.DescribeRequest;
 import dev.stevanoac.builder.chat.Chat;
 import dev.stevanoac.builder.design.SavedObject;
@@ -44,23 +43,21 @@ public final class BuilderCommand {
     private final Descriptions descriptions;
     private final AtomicBoolean describing = new AtomicBoolean();
     private final ChatGptLogin login;
-    private final ChatGpt chatGpt;
     private final Usage usage;
     private final Debug debug;
     private final SettingsWindow settings;
 
     public BuilderCommand(JavaPlugin plugin, Models models, Designer designer, ObjectFolder objects, Descriptions descriptions,
-                   ReferenceFolder references, ChatGptLogin login, Gemini gemini, ChatGpt chatGpt, Usage usage, Debug debug) {
+                   ReferenceFolder references, ChatGptLogin login, Usage usage, Debug debug) {
         this.plugin = plugin;
         this.models = models;
         this.designer = designer;
         this.objects = objects;
         this.descriptions = descriptions;
         this.login = login;
-        this.chatGpt = chatGpt;
         this.usage = usage;
         this.debug = debug;
-        settings = new SettingsWindow(plugin, models, gemini, chatGpt, usage, objects, references, debug, this::login, this::logout);
+        settings = new SettingsWindow(plugin, models, usage, objects, references, debug, this::login, this::logout);
     }
 
     @Default(console = true)
@@ -102,20 +99,13 @@ public final class BuilderCommand {
     public void models(CommandSender sender) {
         // Fetched again each time, because the account's models can change.
         inBackground(() -> {
-            String problem = null;
-            try {
-                chatGpt.fetchModels();
-            } catch (BuildException | IOException e) {
-                problem = "Couldn't load ChatGPT's models: " + e.getMessage();
-                plugin.getLogger().warning(problem);
-            }
-            String error = problem;
+            List<String> problems = models.fetch();
+            problems.forEach(plugin.getLogger()::warning);
             onMainThread(() -> {
                 Chat.models(sender, models.all(), models.current());
-                if (error != null) {
-                    Chat.error(sender, error);
-                } else if (login.signedIn()) {
-                    Chat.manageUsage(sender);
+                problems.forEach(problem -> Chat.error(sender, problem));
+                if (login.signedIn()) {
+                    Chat.usagePage(sender, Service.CHATGPT);
                 }
             });
         });
@@ -169,7 +159,7 @@ public final class BuilderCommand {
             return;
         }
         tell(sender, Chat::info, "Sending drawings of " + count(missing.size()) + " to " + model
-                + (Models.isChatGpt(model) ? ", using your ChatGPT plan" : "") + ". This can take a few minutes.");
+                + (Service.of(model).ownerPays() ? ", using your " + Service.of(model).title + (Service.of(model) == Service.CHATGPT ? " plan" : " key") : "") + ". This can take a few minutes.");
         int saved = 0;
         for (int start = 0; start < missing.size(); start += PER_REQUEST) {
             DescribeRequest request = new DescribeRequest(model, missing.subList(start, Math.min(start + PER_REQUEST, missing.size()))

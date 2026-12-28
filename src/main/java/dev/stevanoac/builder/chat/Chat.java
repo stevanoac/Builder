@@ -1,7 +1,7 @@
 package dev.stevanoac.builder.chat;
 
-import dev.stevanoac.builder.ai.Models;
 import dev.stevanoac.builder.ai.Progress;
+import dev.stevanoac.builder.ai.Service;
 import dev.stevanoac.builder.design.Blueprint;
 import dev.stevanoac.builder.design.SavedObject;
 import net.kyori.adventure.audience.Audience;
@@ -14,6 +14,8 @@ import net.kyori.adventure.text.minimessage.MiniMessage;
 
 import java.net.URI;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
@@ -33,28 +35,35 @@ public final class Chat {
     public static final TextColor AI = TextColor.color(0xC792FF);
 
     // The services keep the colours of their own logos.
-    private static final Component GEMINI = MiniMessage.miniMessage().deserialize("<gradient:#4285F4:#EA4335:#FBBC04:#34A853>Gemini</gradient>");
-    private static final Component CHAT_GPT = Component.text("ChatGPT", TextColor.color(0x10A37F));
-
-    public static final Component ANTHROPIC = Component.text("Anthropic", TextColor.color(0xD97757), TextDecoration.BOLD);
+    private static final Map<Service, Component> SERVICES = new EnumMap<>(Map.of(
+            Service.GEMINI, MiniMessage.miniMessage().deserialize("<gradient:#4285F4:#EA4335:#FBBC04:#34A853>Gemini</gradient>"),
+            Service.ANTHROPIC, Component.text("Anthropic", TextColor.color(0xD97757)),
+            Service.CHATGPT, Component.text("ChatGPT", TextColor.color(0x10A37F)),
+            // These two logos are black and white.
+            Service.OPENAI, Component.text("OpenAI", TextColor.color(0xFFFFFF)),
+            Service.OPENCODE, Component.text("OpenCode", TextColor.color(0xCFCECD))));
+    /** The order of commands in the help, so the same colours stand together. */
+    private static final List<TextColor> ORDER = List.of(AI, GO, CHANGE, INFO, STOP);
 
     private Chat() {
     }
 
-    public static Component provider(boolean chatGpt) {
-        return (chatGpt ? CHAT_GPT : GEMINI).decorate(TextDecoration.BOLD);
+    public static Component service(Service service) {
+        return SERVICES.get(service).decorate(TextDecoration.BOLD);
     }
 
     /** The model with its service in front. */
     public static Component model(String model, TextColor colour) {
-        return Component.text().append(provider(Models.isChatGpt(model))).append(Component.text(" " + model, colour)).build();
+        return Component.text().append(service(Service.of(model))).append(Component.text(" " + Service.id(model), colour)).build();
     }
 
     /** Text in which the services have their own colours. */
     public static Component text(String text, TextColor colour) {
-        return Component.text(text, colour)
-                .replaceText(replace -> replace.matchLiteral("Gemini").replacement(GEMINI))
-                .replaceText(replace -> replace.matchLiteral("ChatGPT").replacement(CHAT_GPT));
+        Component result = Component.text(text, colour);
+        for (Map.Entry<Service, Component> service : SERVICES.entrySet()) {
+            result = result.replaceText(replace -> replace.matchLiteral(service.getKey().title).replacement(service.getValue()));
+        }
+        return result;
     }
 
     public static void info(Audience to, String message) {
@@ -204,7 +213,8 @@ public final class Chat {
                 .append(Component.text(" » ", NamedTextColor.DARK_GRAY))
                 .append(model(currentModel, AI)));
         heading(to, section.title, section.colour);
-        CommandInfo.ALL.stream().filter(one -> one.section() == section).forEach(one -> command(to, one));
+        CommandInfo.ALL.stream().filter(one -> one.section() == section)
+                .sorted(Comparator.comparingInt(one -> ORDER.indexOf(one.colour()))).forEach(one -> command(to, one));
         to.sendMessage(Component.empty());
         if (shown == 1) {
             String example = "/build a small stone watchtower";
@@ -278,16 +288,9 @@ public final class Chat {
     }
 
     /** Where to see what's left, because no provider tells the plugin. */
-    public static void usagePage(Audience to, boolean chatGpt) {
-        if (chatGpt) {
-            manageUsage(to);
-            return;
-        }
-        to.sendMessage(button("Gemini limits", INFO, ClickEvent.openUrl("https://aistudio.google.com/rate-limit"), "Opens your Gemini usage page"));
-    }
-
-    public static void manageUsage(Audience to) {
-        to.sendMessage(button("Manage usage", INFO, ClickEvent.openUrl("https://chatgpt.com/settings/usage"), "Opens your ChatGPT usage page"));
+    public static void usagePage(Audience to, Service service) {
+        to.sendMessage(button(service == Service.GEMINI ? "Gemini limits" : "Manage usage", INFO, ClickEvent.openUrl(service.usagePage),
+                "Opens your " + service.title + " usage page"));
     }
 
     private static void line(Audience to, String symbol, TextColor symbolColor, String message, TextColor color) {

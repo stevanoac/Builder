@@ -2,16 +2,18 @@ package dev.stevanoac.builder;
 
 import dev.stevanoac.builder.ai.Designer;
 import dev.stevanoac.builder.ai.Models;
+import dev.stevanoac.builder.ai.Service;
 import dev.stevanoac.builder.ai.provider.ChatGpt;
 import dev.stevanoac.builder.ai.provider.ChatGptLogin;
 import dev.stevanoac.builder.ai.provider.Gemini;
+import dev.stevanoac.builder.ai.provider.KeyProvider;
 import dev.stevanoac.builder.ai.provider.ModelStream;
+import dev.stevanoac.builder.ai.provider.Provider;
 import dev.stevanoac.builder.command.BuildCommand;
 import dev.stevanoac.builder.command.BuilderCommand;
 import dev.stevanoac.builder.command.Debug;
 import dev.stevanoac.builder.command.ModelName;
 import dev.stevanoac.builder.command.ReferenceName;
-import dev.stevanoac.builder.error.BuildException;
 import dev.stevanoac.builder.storage.Descriptions;
 import dev.stevanoac.builder.storage.History;
 import dev.stevanoac.builder.storage.ObjectFolder;
@@ -22,8 +24,12 @@ import dev.stevanoac.commando.Commando;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
-import java.io.IOException;
 import java.time.Duration;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.Function;
 
 public final class Builder extends JavaPlugin {
 
@@ -42,10 +48,16 @@ public final class Builder extends JavaPlugin {
         }
 
         login = new ChatGptLogin(getDataFolder().toPath().resolve("chatgpt.json"));
-        ChatGpt chatGpt = new ChatGpt(stream, login);
         // Read for every build, so a new key works without a restart.
-        Gemini gemini = new Gemini(stream, () -> YamlFile.read(keys.toPath()).getString("google", "").trim());
-        Models models = new Models(this, gemini, chatGpt);
+        Function<String, Gemini.Key> key = name -> () -> YamlFile.read(keys.toPath()).getString(name, "").trim();
+        Map<Service, Provider> providers = new EnumMap<>(Map.of(
+                Service.GEMINI, new Gemini(stream, key.apply("google")),
+                Service.CHATGPT, new ChatGpt(stream, login)));
+        for (Service service : List.of(Service.ANTHROPIC, Service.OPENAI, Service.OPENCODE)) {
+            String name = service.name().toLowerCase(Locale.ROOT);
+            providers.put(service, new KeyProvider(service, name, stream, key.apply(name)));
+        }
+        Models models = new Models(this, providers);
         File objectFolder = new File(getDataFolder(), "objects");
         objectFolder.mkdirs();
         Descriptions descriptions = new Descriptions(new File(getDataFolder(), "descriptions.yml"));
@@ -61,19 +73,18 @@ public final class Builder extends JavaPlugin {
                 .registerAdapter(ModelName.class, new ModelName.Adapter(models::all))
                 .registerAdapter(ReferenceName.class, new ReferenceName.Adapter(references))
                 .register(build,
-                        new BuilderCommand(this, models, designer, objects, descriptions, references, login, gemini, chatGpt, usage, debug));
+                        new BuilderCommand(this, models, designer, objects, descriptions, references, login, usage, debug));
 
-        if (login.signedIn()) {
-            Thread.startVirtualThread(() -> {
-                try {
-                    getLogger().info("ChatGPT models: " + String.join(", ", chatGpt.fetchModels()));
-                } catch (BuildException | IOException e) {
-                    getLogger().warning("Couldn't load ChatGPT's models: " + e.getMessage());
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
+        Thread.startVirtualThread(() -> {
+            try {
+                models.fetch().forEach(getLogger()::warning);
+                if (isEnabled()) {
+                    getServer().getScheduler().runTask(this, () -> getLogger().info("Models: " + String.join(", ", models.all())));
                 }
-            });
-        }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
     }
 
     @Override

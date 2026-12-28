@@ -290,11 +290,13 @@ class ChatGptTest {
         reply(200, "{\"models\":[{\"slug\":\"b\",\"visibility\":\"list\"},{\"slug\":\"x\",\"visibility\":\"hide\"},"
                 + "{\"slug\":\"a\",\"visibility\":\"list\"}]}");
 
-        assertEquals(List.of("b", "a"), chatGpt.fetchModels());
+        chatGpt.fetchModels();
+        assertEquals(List.of("b", "a"), chatGpt.models());
         assertEquals(List.of("b", "a"), chatGpt.models());
 
         signedIn = false;
-        assertEquals(List.of(), chatGpt.fetchModels());
+        chatGpt.fetchModels();
+        assertEquals(List.of(), chatGpt.models());
         assertEquals(List.of(), chatGpt.models());
     }
 }

@@ -3,7 +3,7 @@
 # The model in use. Change it in game with /builder model <name>.
 model: gemini-3.8-flash
 
-# Models offered in game. These are the free Gemini ones.
+# Gemini models offered in game. These are the free ones. Models of your other keys are added by themselves.
 models:
   - gemini-3.8-flash
   - gemini-4-hydrogen

@@ -1,6 +1,7 @@
 package dev.stevanoac.builder.command;
 
 import dev.stevanoac.builder.ai.Models;
+import dev.stevanoac.builder.ai.Service;
 import dev.stevanoac.builder.ai.provider.Provider;
 import dev.stevanoac.builder.chat.Chat;
 import dev.stevanoac.builder.error.BuildException;
@@ -31,7 +32,9 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.logging.Level;
@@ -43,7 +46,7 @@ final class SettingsWindow {
     private enum Page {
         BUILDING("Building", "Model, limits and outline", Material.BRICKS),
         DISPLAY("Display", "Debug and how the settings look", Material.PAINTING),
-        CONNECTIONS("Connections", "Gemini and ChatGPT", Material.ENDER_EYE),
+        CONNECTIONS("Connections", "Your AI keys and sign-in", Material.ENDER_EYE),
         ABOUT("About", "Your files and what the AI used", Material.BOOK);
 
         final String title, about;
@@ -88,34 +91,11 @@ final class SettingsWindow {
         }
     }
 
-    /** One page of the model list each. */
-    private enum Service {
-        GEMINI(Chat.provider(false), "Uses your Gemini key", Material.AMETHYST_SHARD, "Add models under 'models' in config.yml"),
-        // shortcut: only a placeholder, until Claude can be used.
-        ANTHROPIC(Chat.ANTHROPIC, "Claude models", Material.ORANGE_DYE, "Claude can't be used yet"),
-        CHATGPT(Chat.provider(true), "Uses your ChatGPT plan", Material.ENDER_PEARL, "Sign in to ChatGPT to see its models");
-
-        final Component title;
-        final String about, whenEmpty;
-        final Material icon;
-
-        Service(Component title, String about, Material icon, String whenEmpty) {
-            this.title = title;
-            this.about = about;
-            this.icon = icon;
-            this.whenEmpty = whenEmpty;
-        }
-
-        static Service of(String model) {
-            return Models.isChatGpt(model) ? CHATGPT : GEMINI;
-        }
-    }
-
     /** One subject on the About page. */
     private record Topic(String title, String about, Material icon, List<Component> facts) {}
 
-    /** What can't be changed here. The problems are null if the connection is set up. */
-    private record Status(String geminiProblem, String chatGptProblem, List<Topic> about) {}
+    /** What can't be changed here. Services that are set up have no problem. */
+    private record Status(Map<Service, String> problems, List<Topic> about) {}
 
     /** The same for every key, so not even its length shows. */
     private static final String KEY_ADDED = "Key Added ●●●●●●●●";
@@ -125,19 +105,16 @@ final class SettingsWindow {
     private final long started = System.nanoTime();
     private final JavaPlugin plugin;
     private final Models models;
-    private final Provider gemini, chatGpt;
     private final Usage usage;
     private final ObjectFolder objects;
     private final ReferenceFolder references;
     private final Debug debugging;
     private final Consumer<Player> signIn, signOut;
 
-    SettingsWindow(JavaPlugin plugin, Models models, Provider gemini, Provider chatGpt, Usage usage, ObjectFolder objects,
+    SettingsWindow(JavaPlugin plugin, Models models, Usage usage, ObjectFolder objects,
                    ReferenceFolder references, Debug debugging, Consumer<Player> signIn, Consumer<Player> signOut) {
         this.plugin = plugin;
         this.models = models;
-        this.gemini = gemini;
-        this.chatGpt = chatGpt;
         this.usage = usage;
         this.objects = objects;
         this.references = references;
@@ -161,7 +138,15 @@ final class SettingsWindow {
     /** {@code notes} are a mistake to fix, or the results of a test. */
     private void show(Player player, Values values, List<Component> notes) {
         Thread.startVirtualThread(() -> {
-            Status status = new Status(problem(gemini), problem(chatGpt), about(values.model));
+            Map<Service, String> problems = new EnumMap<>(Service.class);
+            for (Service service : Service.values()) {
+                try {
+                    models.provider(service).ready();
+                } catch (BuildException e) {
+                    problems.put(service, e.getMessage());
+                }
+            }
+            Status status = new Status(problems, about(values.model));
             onMainThread(player, () -> {
                 // The screen in use, not the one that may be picked but isn't saved yet.
                 if (inChest(plugin.getConfig())) {
@@ -205,11 +190,11 @@ final class SettingsWindow {
                 inputs.add(DialogInput.bool("chest", Component.text("Show These Settings As A Chest Instead")).initial(values.chest).build());
             }
             case CONNECTIONS -> {
-                List<Component> lines = new ArrayList<>(connection(false, status.geminiProblem, KEY_ADDED));
-                lines.addAll(connection(true, status.chatGptProblem, SIGNED_IN));
-                body.add(message(lines));
+                for (Service service : Service.values()) {
+                    body.add(message(connection(service, status)));
+                }
                 buttons.add(button(Component.text("Test Connections", Chat.INFO), "Doesn't use any tokens", player, values, now -> test(player, now)));
-                buttons.add(status.chatGptProblem == null
+                buttons.add(!status.problems.containsKey(Service.CHATGPT)
                         ? button(Chat.text("Sign Out Of ChatGPT", Chat.STOP), "Closes this without saving", player, values, now -> signOut.accept(player))
                         : button(Chat.text("Sign In To ChatGPT", Chat.GO), "Closes this without saving", player, values, now -> signIn.accept(player)));
             }
@@ -286,20 +271,20 @@ final class SettingsWindow {
             boolean chosen = model.equals(values.model);
             buttons.add(button(Component.text().append(Component.text(chosen ? "✔ " : "", Chat.GO))
                             .append(Chat.model(model, chosen ? Chat.GO : NamedTextColor.WHITE)).build(),
-                    chosen ? "Already selected" : service.about, player, values,
+                    chosen ? "Already selected" : about(service), player, values,
                     now -> show(player, values.withModel(model), List.of())));
         }
-        List<Component> body = new ArrayList<>(List.of(Component.text().append(service.title)
+        List<Component> body = new ArrayList<>(List.of(Component.text().append(Chat.service(service))
                 .append(Component.text("  Page " + (service.ordinal() + 1) + " of " + Service.values().length, NamedTextColor.GRAY)).build()));
         if (buttons.isEmpty()) {
-            body.add(Chat.text(service.whenEmpty, NamedTextColor.GRAY));
+            body.add(Chat.text(whenEmpty(service), NamedTextColor.GRAY));
         }
         for (int step : new int[]{-1, 1}) {
             int page = service.ordinal() + step;
             if (page >= 0 && page < Service.values().length) {
                 Service other = Service.values()[page];
-                buttons.add(button(Component.text().append(Component.text(step < 0 ? "← " : "", Chat.INFO)).append(other.title)
-                        .append(Component.text(step < 0 ? "" : " →", Chat.INFO)).build(), other.about, player, values, now -> pickModel(player, values, other)));
+                buttons.add(button(Component.text().append(Component.text(step < 0 ? "← " : "", Chat.INFO)).append(Chat.service(other))
+                        .append(Component.text(step < 0 ? "" : " →", Chat.INFO)).build(), about(other), player, values, now -> pickModel(player, values, other)));
             }
         }
         ActionButton back = button(Component.text("Back", NamedTextColor.GRAY), "Keep " + values.model, player, values, now -> show(player, values, List.of()));
@@ -376,55 +361,92 @@ final class SettingsWindow {
     }
 
     private void fillConnections(Player player, ChestWindow window, Values values, Status status, List<Component> notes) {
-        window.put(29, item(Material.AMETHYST_SHARD, Chat.provider(false), "Uses the key in plugins/Builder/keys.yml",
-                connection(false, status.geminiProblem, KEY_ADDED)), null);
-        put(player, window, 31, item(Material.ENDER_EYE, Component.text("Test Connections", Chat.INFO), "Checks both, without using tokens", notes,
+        for (Service service : Service.values()) {
+            boolean plan = service == Service.CHATGPT;
+            boolean signedIn = !status.problems.containsKey(service);
+            ItemStack item = plan ? item(icon(service), Chat.service(service), about(service), connection(service, status),
+                    ChestWindow.hint("Left Click", (signedIn ? "Sign Out" : "Sign In") + " (Closes Without Saving)"))
+                    : item(icon(service), Chat.service(service), about(service), connection(service, status));
+            put(player, window, 3 * ROW + 2 * service.ordinal(), item, !plan ? null : click -> {
+                player.closeInventory();
+                (signedIn ? signOut : signIn).accept(player);
+            });
+        }
+        put(player, window, 4 * ROW + 4, item(Material.ENDER_EYE, Component.text("Test Connections", Chat.INFO), "Checks them without using tokens", notes,
                         ChestWindow.hint("Left Click", "Test")),
                 click -> {
                     // Changes made while it runs would be lost when the results open it again.
                     player.closeInventory();
                     test(player, values);
                 });
-        boolean signedIn = status.chatGptProblem == null;
-        put(player, window, 33, item(Material.ENDER_PEARL, Chat.provider(true), "Uses your own ChatGPT plan",
-                        connection(true, status.chatGptProblem, SIGNED_IN),
-                        ChestWindow.hint("Left Click", (signedIn ? "Sign Out" : "Sign In") + " (Closes Without Saving)")),
-                click -> {
-                    player.closeInventory();
-                    (signedIn ? signOut : signIn).accept(player);
-                });
+    }
+
+    private static String about(Service service) {
+        return switch (service) {
+            case GEMINI -> "Uses your Gemini key, which can be free";
+            case CHATGPT -> "Uses your ChatGPT plan";
+            case ANTHROPIC, OPENAI, OPENCODE -> "Uses your " + service.title + " key, which costs money";
+        };
+    }
+
+    private static String whenEmpty(Service service) {
+        return switch (service) {
+            case GEMINI -> "Add models under 'models' in config.yml";
+            case CHATGPT -> "Sign in to ChatGPT to see its models";
+            case ANTHROPIC, OPENAI, OPENCODE -> "Add a key in keys.yml, then click Test Connections";
+        };
+    }
+
+    private static Material icon(Service service) {
+        return switch (service) {
+            case GEMINI -> Material.AMETHYST_SHARD;
+            case ANTHROPIC -> Material.ORANGE_DYE;
+            case CHATGPT -> Material.ENDER_PEARL;
+            case OPENAI -> Material.QUARTZ;
+            case OPENCODE -> Material.IRON_INGOT;
+        };
     }
 
     private void pickModelInChest(Player player, Values values) {
         ChestWindow window = new ChestWindow(6 * ROW, Component.text("Pick A Model"), null);
-        fillModels(player, window, values, Service.of(values.model));
+        fillModels(player, window, values, Service.of(values.model), 0);
         window.open(player);
     }
 
-    private void fillModels(Player player, ChestWindow window, Values values, Service service) {
+    /** {@code from} is the first model to show, because one service can have more than fit. */
+    private void fillModels(Player player, ChestWindow window, Values values, Service service, int from) {
         window.clear();
         for (Service page : Service.values()) {
             boolean open = page == service;
-            ItemStack tab = item(page.icon, page.title, page.about, List.of(),
+            ItemStack tab = item(icon(page), Chat.service(page), about(page), List.of(),
                     open ? Component.text("✔ Open Now", Chat.GO) : ChestWindow.hint("Left Click", "Open"));
             tab.editMeta(meta -> meta.setEnchantmentGlintOverride(open));
-            put(player, window, 2 + 2 * page.ordinal(), tab, open ? null : click -> fillModels(player, window, values, page));
+            put(player, window, 2 * page.ordinal(), tab, open ? null : click -> fillModels(player, window, values, page, 0));
         }
         line(window);
-        // shortcut: shows the first 27 models of a service. Add pages within it if one ever lists more.
-        List<String> choices = choices(values.model, service).stream().limit(3 * ROW).toList();
+        List<String> all = choices(values.model, service);
+        int end = Math.min(all.size(), from + 3 * ROW);
+        List<String> choices = all.subList(from, end);
         for (int i = 0; i < choices.size(); i++) {
             String model = choices.get(i);
             boolean chosen = model.equals(values.model);
-            ItemStack item = item(service.icon, Chat.model(model, chosen ? Chat.GO : NamedTextColor.WHITE), service.about, List.of(),
+            ItemStack item = item(icon(service), Chat.model(model, chosen ? Chat.GO : NamedTextColor.WHITE), about(service), List.of(),
                     chosen ? Component.text("✔ Already Selected", Chat.GO) : ChestWindow.hint("Left Click", "Select"));
             item.editMeta(meta -> meta.setEnchantmentGlintOverride(chosen));
             put(player, window, 2 * ROW + i, item, chosen ? null : click -> show(player, values.withModel(model), List.of()));
         }
         if (choices.isEmpty()) {
-            window.put(31, item(Material.LIGHT_GRAY_DYE, Component.text("No Models Yet", NamedTextColor.WHITE), service.whenEmpty, List.of()), null);
+            window.put(31, item(Material.LIGHT_GRAY_DYE, Component.text("No Models Yet", NamedTextColor.WHITE), whenEmpty(service), List.of()), null);
         }
-        put(player, window, 5 * ROW + 4, item(Material.ARROW, Component.text("Back"), "Keeps the model you had", List.of(),
+        if (from > 0) {
+            put(player, window, 5 * ROW, item(Material.ARROW, Component.text("Previous Models"), "The ones before these", List.of(),
+                    ChestWindow.hint("Left Click", "Go Back")), click -> fillModels(player, window, values, service, from - 3 * ROW));
+        }
+        if (end < all.size()) {
+            put(player, window, 6 * ROW - 1, item(Material.ARROW, Component.text("More Models"), all.size() - end + " more", List.of(),
+                    ChestWindow.hint("Left Click", "Next")), click -> fillModels(player, window, values, service, end));
+        }
+        put(player, window, 5 * ROW + 4, item(Material.OAK_DOOR, Component.text("Back"), "Keeps the model you had", List.of(),
                 ChestWindow.hint("Left Click", "Go Back")), click -> show(player, values, List.of()));
     }
 
@@ -562,8 +584,20 @@ final class SettingsWindow {
     private void test(Player player, Values values) {
         Chat.info(player, "Testing the connections.");
         Thread.startVirtualThread(() -> {
-            List<Component> results = new ArrayList<>(result("Gemini", gemini));
-            results.addAll(result("ChatGPT", chatGpt));
+            List<Component> results = new ArrayList<>();
+            for (Service service : Service.values()) {
+                Provider provider = models.provider(service);
+                try {
+                    provider.ready();
+                } catch (BuildException e) {
+                    // Nothing to test. The page says already what is missing.
+                    continue;
+                }
+                results.addAll(result(service.title, provider));
+            }
+            if (results.isEmpty()) {
+                results.add(Component.text("Nothing is connected yet", Chat.STOP));
+            }
             onMainThread(player, () -> show(player, values, results));
         });
     }
@@ -582,28 +616,24 @@ final class SettingsWindow {
             plugin.getLogger().log(Level.SEVERE, "Unexpected error while testing " + name, e);
             problem = "Something broke in the plugin. Details are in the console.";
         }
+        if (problem == null && !provider.testChecksKey()) {
+            plugin.getLogger().info("Tested " + name + ": it can be reached, but only a build shows whether the key works");
+            return explained(Chat.text("● " + name + " Can Be Reached", Chat.INFO), "Only a build shows whether the key works.");
+        }
         plugin.getLogger().info("Tested " + name + ": " + (problem == null ? "it works" : problem));
         return problem == null ? List.of(Chat.text("✔ " + name + " Works", Chat.GO))
                 : explained(Chat.text("✖ " + name + " Doesn't Work", Chat.STOP), problem);
     }
 
-    private static List<Component> connection(boolean chatGpt, String problem, String ready) {
-        var line = Component.text().append(Chat.provider(chatGpt)).append(Component.text(": ", NamedTextColor.WHITE));
-        return problem == null ? List.of(line.append(Component.text(ready, Chat.GO)).build())
+    private static List<Component> connection(Service service, Status status) {
+        var line = Component.text().append(Chat.service(service)).append(Component.text(": ", NamedTextColor.WHITE));
+        String problem = status.problems.get(service);
+        return problem == null ? List.of(line.append(Component.text(service == Service.CHATGPT ? SIGNED_IN : KEY_ADDED, Chat.GO)).build())
                 : explained(line.append(Component.text("Not Connected", Chat.STOP)).build(), problem);
     }
 
     private static List<Component> explained(Component title, String problem) {
         return Stream.concat(Stream.of(title), ChestWindow.wrapped(problem).stream()).toList();
-    }
-
-    private static String problem(Provider provider) {
-        try {
-            provider.ready();
-            return null;
-        } catch (BuildException e) {
-            return e.getMessage();
-        }
     }
 
     private void onMainThread(Player player, Runnable task) {
