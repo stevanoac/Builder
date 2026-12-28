@@ -393,8 +393,8 @@ public final class BuildCommand {
             }
 
             @Override
-            public void used(long tokens) {
-                report(id, usage.add(model, tokens));
+            public void used(long in, long out) {
+                report(id, usage.add(model, in, out));
                 onMainThread(() -> {
                     Player player = Bukkit.getPlayer(id);
                     if (player != null && debugging.contains(id)) {

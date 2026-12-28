@@ -202,8 +202,8 @@ public final class BuilderCommand {
             }
 
             @Override
-            public void used(long tokens) {
-                accept(usage.add(model, tokens));
+            public void used(long in, long out) {
+                accept(usage.add(model, in, out));
             }
         };
     }

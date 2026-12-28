@@ -194,7 +194,9 @@ public final class ModelStream {
                     : " Tokens: " + count(usage, in) + " in, " + count(usage, out) + " out, "
                     + count(details, thinking) + " thinking."));
             if (usage != null) {
-                log.used(usage.has("total_tokens") ? usage.get("total_tokens").getAsLong() : number(usage, in) + number(usage, out));
+                long sent = number(usage, in);
+                // The total also has the thinking, which not every provider counts as output.
+                log.used(sent, usage.has("total_tokens") ? Math.max(0, usage.get("total_tokens").getAsLong() - sent) : number(usage, out));
             }
         }
 

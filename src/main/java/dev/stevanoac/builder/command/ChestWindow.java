@@ -64,7 +64,7 @@ final class ChestWindow implements InventoryHolder {
         return item;
     }
 
-    /** {@code how} is the click, such as "Left click". */
+    /** {@code how} is the click, such as "Left Click". */
     static Component hint(String how, String what) {
         return Component.text().append(Component.text(how + ": ", Chat.CHANGE)).append(Component.text(what, NamedTextColor.WHITE)).build();
     }

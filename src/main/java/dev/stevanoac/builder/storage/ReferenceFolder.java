@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.ToIntFunction;
 import javax.imageio.ImageIO;
@@ -25,6 +26,7 @@ import javax.imageio.stream.MemoryCacheImageOutputStream;
 /** Folders of pictures and schematics whose style a build can follow. */
 public final class ReferenceFolder {
 
+    private static final String PICTURE = ".+\\.(png|jpe?g)", SCHEMATIC = ".+\\.schem(atic)?";
     private static final int MAX_FILES = 4, MAX_SIDE = 1024, MAX_SCHEMATIC_SIZE = 256;
     private static final long MAX_PICTURE_BYTES = 20_000_000, MAX_PIXELS = 50_000_000;
 
@@ -40,6 +42,12 @@ public final class ReferenceFolder {
         return folders == null ? List.of() : Arrays.stream(folders).map(File::getName).sorted().toList();
     }
 
+    /** How many schematics, or else pictures, are in all folders together, without checking whether they can be used. */
+    public long count(boolean schematics) {
+        return names().stream().map(name -> new File(folder, name).listFiles(File::isFile)).filter(Objects::nonNull).flatMap(Arrays::stream)
+                .map(file -> file.getName().toLowerCase(Locale.ROOT)).filter(name -> name.matches(schematics ? SCHEMATIC : PICTURE)).count();
+    }
+
     /** Slow, so never call it on the main thread. Skipped files are explained to {@code problem}. */
     public List<DesignRequest.Reference> load(String name, ToIntFunction<String> colour, Consumer<String> problem)
             throws BuildException {
@@ -52,7 +60,7 @@ public final class ReferenceFolder {
             Arrays.sort(all);
             for (File file : all) {
                 String lower = file.getName().toLowerCase(Locale.ROOT);
-                if (lower.matches(".+\\.(png|jpe?g|schem|schematic)")) {
+                if (lower.matches(PICTURE) || lower.matches(SCHEMATIC)) {
                     files.add(file);
                 } else if (lower.matches(".+\\.(webp|gif)")) {
                     problem.accept("Skipped reference " + file.getName() + ": save it as PNG or JPG.");
@@ -65,7 +73,7 @@ public final class ReferenceFolder {
         List<DesignRequest.Reference> references = new ArrayList<>();
         for (File file : files.subList(0, Math.min(files.size(), MAX_FILES))) {
             try {
-                boolean schematic = file.getName().toLowerCase(Locale.ROOT).matches(".+\\.schem(atic)?");
+                boolean schematic = file.getName().toLowerCase(Locale.ROOT).matches(SCHEMATIC);
                 references.add(schematic ? schematic(file, colour) : picture(file));
             } catch (IOException | RuntimeException e) {
                 problem.accept("Skipped reference " + file.getName() + ": " + e.getMessage());

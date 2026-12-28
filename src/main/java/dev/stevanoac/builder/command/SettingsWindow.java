@@ -19,6 +19,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.JoinConfiguration;
 import net.kyori.adventure.text.event.ClickCallback;
 import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.configuration.file.FileConfiguration;
@@ -28,6 +29,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -65,13 +67,14 @@ final class SettingsWindow {
     }
 
     /** What can't be changed here. The problems are null if the connection is set up. */
-    private record Status(String geminiProblem, String chatGptProblem, String today, int objects, int references) {}
+    private record Status(String geminiProblem, String chatGptProblem, List<Component> about) {}
 
     /** The same for every key, so not even its length shows. */
-    private static final String KEY_ADDED = "Key added ●●●●●●●●";
-    private static final String SIGNED_IN = "Signed in";
+    private static final String KEY_ADDED = "Key Added ●●●●●●●●";
+    private static final String SIGNED_IN = "Signed In";
     private static final int ROW = 9;
 
+    private final long started = System.nanoTime();
     private final JavaPlugin plugin;
     private final Models models;
     private final Provider gemini, chatGpt;
@@ -110,11 +113,11 @@ final class SettingsWindow {
     /** {@code notes} are a mistake to fix, or the results of a test. */
     private void show(Player player, Values values, List<Component> notes) {
         Thread.startVirtualThread(() -> {
-            Status status = new Status(problem(gemini), problem(chatGpt), usage.today(), objects.count(), references.names().size());
+            Status status = new Status(problem(gemini), problem(chatGpt), about(values.model));
             onMainThread(player, () -> {
                 // The screen in use, not the one that may be picked but isn't saved yet.
                 if (inChest(plugin.getConfig())) {
-                    ChestWindow window = new ChestWindow(4 * ROW, Component.text("Builder settings"), null);
+                    ChestWindow window = new ChestWindow(4 * ROW, Component.text("Builder Settings"), null);
                     fill(player, window, values, status, notes);
                     window.open(player);
                 } else {
@@ -131,28 +134,82 @@ final class SettingsWindow {
         }
         body.add(DialogBody.plainMessage(Component.join(JoinConfiguration.newlines(),
                 connections(status)), 300));
-        body.add(DialogBody.plainMessage(Chat.text(status.today + "\nObjects: " + status.objects
-                + "\nReference folders: " + status.references, NamedTextColor.GRAY), 300));
         boolean signedIn = status.chatGptProblem == null;
         List<ActionButton> buttons = List.of(
                 button(Component.text().append(Component.text("Model: ", NamedTextColor.WHITE)).append(Chat.model(values.model, Chat.AI))
                                 .append(Component.text(" ▼", NamedTextColor.GRAY)).build(), "Pick one from a list", player, values, now -> pickModel(player, now)),
                 button(Component.text("Save", Chat.GO), "Applies to the next build", player, values, now -> save(player, now)),
-                button(Component.text("Test connections", Chat.INFO), "Doesn't use any tokens", player, values, now -> test(player, now)),
-                signedIn ? button(Chat.text("Sign out of ChatGPT", Chat.STOP), "Builds can't use your plan until you sign in again", player, values,
+                button(Component.text("Test Connections", Chat.INFO), "Doesn't use any tokens", player, values, now -> test(player, now)),
+                button(Component.text("About", Chat.INFO), "Your files and what the AI used", player, values, now -> showAbout(player, now, status)),
+                signedIn ? button(Chat.text("Sign Out Of ChatGPT", Chat.STOP), "Builds can't use your plan until you sign in again", player, values,
                                 now -> signOut.accept(player))
-                        : button(Chat.text("Sign in to ChatGPT", Chat.GO), "Builds then use your ChatGPT plan", player, values, now -> signIn.accept(player)));
+                        : button(Chat.text("Sign In To ChatGPT", Chat.GO), "Builds then use your ChatGPT plan", player, values, now -> signIn.accept(player)));
         return Dialog.create(factory -> factory.empty()
-                .base(DialogBase.builder(Component.text("Builder settings", Chat.INFO)).body(body).inputs(List.of(
-                        DialogInput.numberRange("max_size", Component.text("Largest build, blocks per side"), 1, BuildCommand.LARGEST)
+                .base(DialogBase.builder(Component.text("Builder Settings", Chat.INFO)).body(body).inputs(List.of(
+                        DialogInput.numberRange("max_size", Component.text("Largest Build, Blocks Per Side"), 1, BuildCommand.LARGEST)
                                 .step(1f).initial((float) values.maxSize).width(300).build(),
-                        DialogInput.text("max_blocks", Component.text("Most blocks in one build")).width(300)
+                        DialogInput.text("max_blocks", Component.text("Most Blocks In One Build")).width(300)
                                 .maxLength(20).initial(values.maxBlocks).build(),
-                        DialogInput.bool("debug", Component.text("Show build progress in my chat (debug)"))
+                        DialogInput.bool("debug", Component.text("Show Build Progress In My Chat (Debug)"))
                                 .initial(values.debug).build(),
-                        DialogInput.bool("chest", Component.text("Show these settings as a chest instead"))
+                        DialogInput.bool("chest", Component.text("Show These Settings As A Chest Instead"))
                                 .initial(values.chest).build())).build())
                 .type(DialogType.multiAction(buttons).columns(1).exitAction(ActionButton.builder(Component.text("Close")).build()).build()));
+    }
+
+    private void showAbout(Player player, Values values, Status status) {
+        ActionButton back = button(Component.text("Back", NamedTextColor.GRAY), "Keeps what you filled in", player, values,
+                now -> show(player, values, List.of()));
+        player.showDialog(Dialog.create(factory -> factory.empty()
+                .base(DialogBase.builder(Component.text("About Builder", Chat.INFO)).body(List.of(DialogBody.plainMessage(
+                        Component.join(JoinConfiguration.newlines(), status.about), 300))).build())
+                .type(DialogType.notice(back))));
+    }
+
+    /** Reads files, so never call it on the main thread. */
+    private List<Component> about(String model) {
+        List<Component> lines = new ArrayList<>(List.of(section("Plugin"),
+                fact("Version", plugin.getPluginMeta().getVersion()),
+                fact("Running For", duration(Duration.ofNanos(System.nanoTime() - started))),
+                Component.empty(), section("Files"),
+                fact("Saved Objects", objects.count()),
+                fact("Reference Folders", references.names().size()),
+                fact("Reference Pictures", references.count(false)),
+                fact("Reference Schematics", references.count(true)),
+                Component.empty()));
+        try {
+            Usage.Summary used = usage.summary();
+            lines.add(section(used.since().isEmpty() ? "Usage" : "Usage Since " + used.since()));
+            lines.add(ChestWindow.value("Your Model", Chat.model(model, Chat.GO)));
+            lines.add(ChestWindow.value("Most Used Model", used.models().isEmpty() ? Component.text("None Yet", NamedTextColor.GRAY)
+                    : Chat.model(used.models().getFirst(), Chat.GO)));
+            lines.add(fact("Models Used", used.models().size()));
+            lines.add(fact("Requests", used.requests()));
+            lines.add(fact("Tokens In", used.in()));
+            lines.add(fact("Tokens Out", used.out()));
+            lines.add(fact("Today", String.format(Locale.US, "%,d %s, %,d Tokens", used.requestsToday(),
+                    used.requestsToday() == 1 ? "Request" : "Requests", used.tokensToday())));
+        } catch (BuildException e) {
+            lines.addAll(explained(section("Usage"), e.getMessage()));
+        }
+        return lines;
+    }
+
+    private static Component section(String name) {
+        return Component.text(name, Chat.INFO, TextDecoration.BOLD);
+    }
+
+    private static Component fact(String name, long number) {
+        return fact(name, String.format(Locale.US, "%,d", number));
+    }
+
+    private static Component fact(String name, String text) {
+        return ChestWindow.value(name, Component.text(text, Chat.GO));
+    }
+
+    static String duration(Duration time) {
+        return time.toDays() > 0 ? time.toDays() + "d " + time.toHoursPart() + "h"
+                : time.toHours() > 0 ? time.toHours() + "h " + time.toMinutesPart() + "m" : time.toMinutes() + "m";
     }
 
     /** Minecraft has no dropdown, so this is a window of its own with a button for each model. */
@@ -167,7 +224,7 @@ final class SettingsWindow {
         }
         ActionButton back = button(Component.text("Back", NamedTextColor.GRAY), "Keep " + values.model, player, values, now -> show(player, values, List.of()));
         player.showDialog(Dialog.create(factory -> factory.empty()
-                .base(DialogBase.builder(Component.text("Pick a model", Chat.AI)).build())
+                .base(DialogBase.builder(Component.text("Pick A Model", Chat.AI)).build())
                 .type(DialogType.multiAction(buttons).columns(1).exitAction(back).build())));
     }
 
@@ -179,21 +236,21 @@ final class SettingsWindow {
         Consumer<Values> change = now -> fill(player, window, now, status, notes);
         put(player, window, 10, item(Material.NETHER_STAR, Component.text("Model", Chat.AI), "The AI that designs your builds",
                 List.of(value(Chat.model(values.model, Chat.GO))),
-                ChestWindow.hint("Left click", "pick another")), click -> pickModelInChest(player, values));
-        put(player, window, 11, item(Material.SCAFFOLDING, Component.text("Largest build", Chat.CHANGE), "Blocks along each side",
+                ChestWindow.hint("Left Click", "Pick Another")), click -> pickModelInChest(player, values));
+        put(player, window, 11, item(Material.SCAFFOLDING, Component.text("Largest Build", Chat.CHANGE), "Blocks along each side",
                         List.of(value(Component.text(values.maxSize, Chat.GO))),
-                        ChestWindow.hint("Left click", "+8"), ChestWindow.hint("Right click", "-8"), ChestWindow.hint("Hold Shift", "1 at a time")),
+                        ChestWindow.hint("Left Click", "+8"), ChestWindow.hint("Right Click", "-8"), ChestWindow.hint("Hold Shift", "1 At A Time")),
                 click -> change.accept(values.withMaxSize(values.maxSize + step(click, 8, 1))));
-        put(player, window, 12, item(Material.BRICKS, Component.text("Most blocks", Chat.CHANGE), "Blocks in one whole build",
+        put(player, window, 12, item(Material.BRICKS, Component.text("Most Blocks", Chat.CHANGE), "Blocks in one whole build",
                         List.of(value(Component.text(String.format(Locale.US, "%,d", number(values.maxBlocks)), Chat.GO))),
-                        ChestWindow.hint("Left click", "+10,000"), ChestWindow.hint("Right click", "-10,000"), ChestWindow.hint("Hold Shift", "1,000 at a time")),
+                        ChestWindow.hint("Left Click", "+10,000"), ChestWindow.hint("Right Click", "-10,000"), ChestWindow.hint("Hold Shift", "1,000 At A Time")),
                 click -> change.accept(values.withMaxBlocks(number(values.maxBlocks) + step(click, 10_000, 1_000))));
         put(player, window, 13, item(values.debug ? Material.LIME_DYE : Material.GRAY_DYE, Component.text("Debug", Chat.CHANGE),
                         "Shows build progress in your chat", List.of(value(onOff(values.debug))),
-                        ChestWindow.hint("Left click", values.debug ? "turn off" : "turn on")),
+                        ChestWindow.hint("Left Click", values.debug ? "Turn Off" : "Turn On")),
                 click -> change.accept(values.withDebug(!values.debug)));
-        put(player, window, 14, item(Material.PAINTING, Component.text("Settings screen", Chat.CHANGE), "The window lets you type numbers",
-                        List.of(option("Chest", values.chest), option("Window", !values.chest)), ChestWindow.hint("Left click", "switch")),
+        put(player, window, 14, item(Material.PAINTING, Component.text("Settings Screen", Chat.CHANGE), "The window lets you type numbers",
+                        List.of(option("Chest", values.chest), option("Window", !values.chest)), ChestWindow.hint("Left Click", "Switch")),
                 click -> change.accept(values.withChest(!values.chest)));
         boolean signedIn = status.chatGptProblem == null;
         List<Component> connections = new ArrayList<>(connections(status));
@@ -202,48 +259,44 @@ final class SettingsWindow {
             connections.addAll(notes);
         }
         put(player, window, 15, item(Material.ENDER_EYE, Component.text("Connections", Chat.INFO), "The services you can use",
-                        connections, ChestWindow.hint("Left click", "test them, uses no tokens")),
+                        connections, ChestWindow.hint("Left Click", "Test Them (Uses No Tokens)")),
                 click -> {
                     // Changes made while it runs would be lost when the results open it again.
                     player.closeInventory();
                     test(player, values);
                 });
         put(player, window, 16, item(signedIn ? Material.RED_DYE : Material.ENDER_PEARL,
-                        signedIn ? Chat.text("Sign out of ChatGPT", Chat.STOP) : Chat.text("Sign in to ChatGPT", Chat.GO),
-                        "Closes this without saving", List.of(), ChestWindow.hint("Left click", signedIn ? "sign out" : "sign in")),
+                        signedIn ? Chat.text("Sign Out Of ChatGPT", Chat.STOP) : Chat.text("Sign In To ChatGPT", Chat.GO),
+                        "Closes this without saving", List.of(), ChestWindow.hint("Left Click", signedIn ? "Sign Out" : "Sign In")),
                 click -> {
                     player.closeInventory();
                     (signedIn ? signOut : signIn).accept(player);
                 });
-        List<Component> usage = new ArrayList<>(status.today.lines().<Component>map(line -> Component.text(line, NamedTextColor.WHITE)).toList());
-        usage.add(Component.empty());
-        usage.add(ChestWindow.value("Objects", Component.text(status.objects, Chat.GO)));
-        usage.add(ChestWindow.value("Reference folders", Component.text(status.references, Chat.GO)));
-        put(player, window, 30, item(Material.BOOK, Component.text("Usage", Chat.INFO), "What the AI used, and your own files", usage), null);
+        put(player, window, 30, item(Material.BOOK, Component.text("About", Chat.INFO), "Your files and what the AI used", status.about), null);
         put(player, window, 31, item(Material.EMERALD, Component.text("Save", Chat.GO), "Applies to the next build", List.of(),
-                ChestWindow.hint("Left click", "save and close")), click -> {
+                ChestWindow.hint("Left Click", "Save And Close")), click -> {
             player.closeInventory();
             save(player, values);
         });
         put(player, window, 32, item(Material.BARRIER, Component.text("Close", Chat.STOP), "Changes nothing", List.of(),
-                ChestWindow.hint("Left click", "close without saving")), click -> player.closeInventory());
+                ChestWindow.hint("Left Click", "Close Without Saving")), click -> player.closeInventory());
     }
 
     private void pickModelInChest(Player player, Values values) {
         // shortcut: shows the first 45 models. Add pages if the services ever list more.
         List<String> choices = choices(values.model).stream().limit(5 * ROW).toList();
-        ChestWindow window = new ChestWindow(6 * ROW, Component.text("Pick a model"), null);
+        ChestWindow window = new ChestWindow(6 * ROW, Component.text("Pick A Model"), null);
         for (int i = 0; i < choices.size(); i++) {
             String model = choices.get(i);
             boolean chosen = model.equals(values.model);
             ItemStack item = item(Models.isChatGpt(model) ? Material.ENDER_PEARL : Material.AMETHYST_SHARD,
                     Chat.model(model, chosen ? Chat.GO : NamedTextColor.WHITE), provider(model), List.of(),
-                    chosen ? Component.text("✔ Already selected", Chat.GO) : ChestWindow.hint("Left click", "select"));
+                    chosen ? Component.text("✔ Already Selected", Chat.GO) : ChestWindow.hint("Left Click", "Select"));
             item.editMeta(meta -> meta.setEnchantmentGlintOverride(chosen));
             put(player, window, i, item, chosen ? null : click -> show(player, values.withModel(model), List.of()));
         }
         put(player, window, 5 * ROW, item(Material.ARROW, Component.text("Back"), "Keeps the model you had", List.of(),
-                ChestWindow.hint("Left click", "go back")), click -> show(player, values, List.of()));
+                ChestWindow.hint("Left Click", "Go Back")), click -> show(player, values, List.of()));
         window.open(player);
     }
 
@@ -391,8 +444,8 @@ final class SettingsWindow {
             problem = "Something broke in the plugin. Details are in the console.";
         }
         plugin.getLogger().info("Tested " + name + ": " + (problem == null ? "it works" : problem));
-        return problem == null ? List.of(Chat.text("✔ " + name + " works", Chat.GO))
-                : explained(Chat.text("✖ " + name + " doesn't work", Chat.STOP), problem);
+        return problem == null ? List.of(Chat.text("✔ " + name + " Works", Chat.GO))
+                : explained(Chat.text("✖ " + name + " Doesn't Work", Chat.STOP), problem);
     }
 
     private static List<Component> connections(Status status) {
@@ -404,7 +457,7 @@ final class SettingsWindow {
     private static List<Component> connection(boolean chatGpt, String problem, String ready) {
         var line = Component.text().append(Chat.provider(chatGpt)).append(Component.text(": ", NamedTextColor.WHITE));
         return problem == null ? List.of(line.append(Component.text(ready, Chat.GO)).build())
-                : explained(line.append(Component.text("Not connected", Chat.STOP)).build(), problem);
+                : explained(line.append(Component.text("Not Connected", Chat.STOP)).build(), problem);
     }
 
     /** In short lines, because the text of an item isn't wrapped and would run off the screen. */

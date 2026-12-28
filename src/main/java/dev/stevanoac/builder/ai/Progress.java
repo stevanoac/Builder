@@ -24,7 +24,7 @@ public interface Progress extends Consumer<String> {
     default void wrote(String piece) {
     }
 
-    /** What the finished request used. Requests that were stopped early don't report it. */
-    default void used(long tokens) {
+    /** What the finished request used. {@code out} includes thinking. Requests that were stopped early don't report it. */
+    default void used(long in, long out) {
     }
 }

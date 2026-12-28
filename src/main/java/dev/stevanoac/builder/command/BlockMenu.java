@@ -56,18 +56,18 @@ final class BlockMenu {
         // shortcut: shows the 54 most common ones. Add pages if a design ever has more wrong names.
         List<Blueprint.Replacement> shown = all.subList(0, Math.min(6 * ROW, all.size()));
         String json = build.design().json();
-        ChestWindow window = new ChestWindow((shown.size() + ROW - 1) / ROW * ROW, Component.text("Replaced blocks"), null);
+        ChestWindow window = new ChestWindow((shown.size() + ROW - 1) / ROW * ROW, Component.text("Replaced Blocks"), null);
         for (Blueprint.Replacement one : shown) {
             window.put(shown.indexOf(one), item(one.used(), Component.text("Used instead of " + one.wanted()), Component.empty(),
                             ChestWindow.value("Blocks", Component.text(one.count(), Chat.GO)), Component.empty(),
-                            ChestWindow.hint("Left click", "pick another")),
+                            ChestWindow.hint("Left Click", "Pick Another")),
                     click -> choose(player, json, one.wanted(), names.suggest(one.wanted(), MOST)));
         }
         window.open(player);
     }
 
     private void choose(Player player, String json, String wanted, List<String> blocks) {
-        ChestWindow window = new ChestWindow(6 * ROW, Component.text("Instead of " + wanted), own -> {
+        ChestWindow window = new ChestWindow(6 * ROW, Component.text("Instead Of " + wanted), own -> {
             String block = own.getKey().getKey();
             if (!own.isBlock() || own.isAir() || BlockNames.forbidden(block)) {
                 Chat.info(player, "That can't be used in a build.");
@@ -77,13 +77,13 @@ final class BlockMenu {
         });
         for (int i = 0; i < blocks.size(); i++) {
             String block = blocks.get(i);
-            window.put(i, item(block, ChestWindow.hint("Left click", "use this block")), click -> pick(player, json, wanted, block));
+            window.put(i, item(block, ChestWindow.hint("Left Click", "Use This Block")), click -> pick(player, json, wanted, block));
         }
         window.put(MOST, ChestWindow.named(Material.ARROW, Component.text("Back")), click -> open(player));
-        window.put(MOST + 4, ChestWindow.named(Material.CHEST, Component.text("Your own blocks"),
+        window.put(MOST + 4, ChestWindow.named(Material.CHEST, Component.text("Your Own Blocks"),
                 Component.text("Click one in your inventory below to use it")), null);
         window.put(MOST + 8, ChestWindow.named(Material.NAME_TAG, Component.text("Search"), Component.text("Find a block by name"),
-                        Component.empty(), ChestWindow.hint("Left click", "type a name")),
+                        Component.empty(), ChestWindow.hint("Left Click", "Type A Name")),
                 click -> search(player, json, wanted, window));
         window.open(player);
     }
@@ -106,8 +106,8 @@ final class BlockMenu {
                 (answer, who) -> later(() -> from.open(player)), ClickCallback.Options.builder().build())).build();
         player.closeInventory();
         player.showDialog(Dialog.create(factory -> factory.empty()
-                .base(DialogBase.builder(Component.text("Instead of " + wanted))
-                        .inputs(List.of(DialogInput.text("name", Component.text("Block name")).maxLength(50).build())).build())
+                .base(DialogBase.builder(Component.text("Instead Of " + wanted))
+                        .inputs(List.of(DialogInput.text("name", Component.text("Block Name")).maxLength(50).build())).build())
                 .type(DialogType.confirmation(find, back))));
     }
 
