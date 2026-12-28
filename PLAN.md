@@ -67,8 +67,9 @@ Each phase ends in something that works and is pushed to GitHub.
 | 4c. Object descriptions | The AI looks at each object once and saves a description you can edit | Done |
 | 5. Working with builds | Saving as `.schem`, undo that survives restarts, improving builds from before a restart | Done |
 | 5.1. Fail early | Problems caught before or during the design, clear reasons, `/build cancel`, progress bar, usage totals | An oversized request is stopped before anything is sent |
-| 5.2. Settings | A settings window with connections, model, limits and debug | Every setting in it can be changed without opening a file |
-| 5.3. Your builds | Outline before placing, history window, redo, building again elsewhere | A past build can be placed again without the AI |
+| 5.2. Missing blocks | Wrong block names fixed or replaced, and a menu to swap the replacements, without the AI | A design that uses `chain` or a made-up block still gets built |
+| 5.3. Settings | A settings window with connections, model, limits and debug | Every setting in it can be changed without opening a file |
+| 5.4. Your builds | Outline before placing, history window, redo, building again elsewhere | A past build can be placed again without the AI |
 | 6. Release (v1.0) | Claude, README, setup steps | Someone else could install it |
 
 Phase 4a is the real test of quality. If improved builds are still weak, change the approach before adding more. Claude can move earlier once the API credit is claimed, since it only needs a key.
@@ -119,14 +120,29 @@ References are for style, not for copying. Don't commit other people's images or
 - **Progress bar:** the step and the time passed. No percentage, because the AI doesn't say how much is left.
 - **Usage:** debug shows tokens for each build and today's total per model. As of 2026-12-27 neither service documents a way to see what's left, so there is a link to its usage page. Builds use the free tier or the ChatGPT plan, so there is no price per build to show.
 
-## Settings (Phase 5.2)
+## Missing blocks (Phase 5.2)
+
+Today one wrong block name throws away the whole design. The case seen so far is `chain[axis=y]`: Minecraft renamed `chain` to `iron_chain`, but the AI still uses the old name. Upper and lower case were never the problem. Nothing here uses the AI again.
+
+1. **Certain fixes:** renamed blocks (a short list, such as `chain` to `iron_chain` and `grass` to `short_grass`), and real blocks with a state that doesn't exist, which keep their valid states. Shown only in debug and the console. These also apply to `.schem` objects, where unknown blocks are skipped today. The AI is told the new names too.
+2. **Closest match:** otherwise the real block with the most similar name and the same type, so unknown stairs become other stairs. States such as direction are kept where they fit.
+3. **Placeholder:** if nothing is close, magenta wool, so it's easy to spot.
+4. **Forbidden blocks**, such as TNT and lava, are replaced the same way instead of cancelling the build. They can't be chosen in the menu either.
+
+- **Messages:** in debug, each replacement shows as soon as the AI has written that part. Everyone else gets one message after the build, listing each missing block and what replaced it, with a [Change blocks] button.
+- **Menu:** a chest window with one item per replacement: the block that was used, "instead of ...", and how many there are. Clicking one offers suggested blocks, the blocks in your inventory and a search by name. The build changes right away.
+- **Only the replaced spots change.** If the design also uses the same block on purpose, those stay. The build therefore has to remember which spots were replaced, and for what.
+- **Works with the rest:** swaps are saved with the build, so the menu still works after a restart. `/build undo` removes the whole build as usual. Containers holding items and blocks under someone else's newer build are left alone in the world. [Improve] tells the AI the blocks that were really used, so the wrong name doesn't come back.
+- **Limit:** it works on your newest build. Phase 5.4's history window could open it for older ones.
+
+## Settings (Phase 5.3)
 
 - `/builder settings` (admins) opens Minecraft's own dialog window, using Paper's dialog API.
 - **Connections:** Gemini and ChatGPT as connected or not, with buttons to sign in, sign out and test. A key only ever shows as dots, the same number for every key. Keys are still typed into `keys.yml`, never in game.
 - **Settings:** model, `max-size`, `max-blocks` and debug.
 - **Info:** today's usage, and how many objects and references there are.
 
-## Your builds (Phase 5.3)
+## Your builds (Phase 5.4)
 
 - **Outline:** a finished design first shows as a particle box, with [Place], [Move here] and [Discard]. Can be turned off in settings.
 - **History:** a window with the last 10 builds: description, model, date and size, with [Teleport] and [Build again here]. Builds from before this phase have no model saved.
