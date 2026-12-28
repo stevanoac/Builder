@@ -16,3 +16,6 @@ max-size: 64
 
 # Most blocks one build may place.
 max-blocks: 100000
+
+# How /builder settings looks: "window" lets you type, "chest" is all clicking.
+settings-screen: window

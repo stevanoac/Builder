@@ -123,7 +123,7 @@ public final class BuildCommand {
                         .thenComparing(type -> type.name().length()).thenComparing(Material::name))
                 .map(type -> type.getKey().getKey()).toList(), BuildCommand::isRealBlock);
         menu = new BlockMenu(plugin, names, history::last, this::swap);
-        Bukkit.getPluginManager().registerEvents(menu, plugin);
+        Bukkit.getPluginManager().registerEvents(new ChestWindow.Clicks(plugin), plugin);
     }
 
     @Help(command = "build")
@@ -265,9 +265,9 @@ public final class BuildCommand {
         }
     }
 
-    /** Removes every progress bar and window, for when the plugin stops. */
+    /** Removes every progress line and window, for when the plugin stops. */
     public void close() {
-        menu.close();
+        ChestWindow.closeAll();
         jobs.values().forEach(Job::end);
     }
 
@@ -335,11 +335,11 @@ public final class BuildCommand {
         long maxBlocks = Math.max(1, plugin.getConfig().getLong("max-blocks", 100_000));
         Location origin = player.getLocation();
         BlockFace facing = player.getFacing();
-        Job job = new Job(plugin, id);
+        Job job = new Job(plugin, id, model);
         jobs.put(id, job);
         lastRequest.put(id, (who, other) -> design(who, other, idea, target, feedback, true));
-        Chat.designing(player, (target == null ? "Designing with " : "Improving \"" + target.design().blueprint().name() + "\" with ")
-                + model + (Models.isChatGpt(model) ? ", using your ChatGPT plan" : "")
+        Chat.designing(player, target == null ? "Designing with " : "Improving \"" + target.design().blueprint().name() + "\" with ", model,
+                (Models.isChatGpt(model) ? ", using your ChatGPT plan" : "")
                 + (idea.reference() == null ? "" : ", in the style of \"" + idea.reference() + "\"") + ". This can take a few minutes.");
         report(id, player.getName() + " asked " + model + (target == null ? " for: " + idea.description()
                 : " to improve \"" + target.design().blueprint().name() + "\": " + (feedback.isEmpty() ? "find mistakes" : feedback))
@@ -353,7 +353,7 @@ public final class BuildCommand {
                                 progress(id, model, job, saved.keySet()), line -> announce(id, line)))
                         // Still on the background thread: working out the shapes of a big design would freeze the server.
                         .thenApply(answer -> {
-                            job.step("Checking the design");
+                            job.step(Progress.Step.CHECKING, "");
                             try {
                                 return new Design(answer, Blueprint.parse(answer, maxSize, maxBlocks, saved, names));
                             } catch (BuildException e) {
@@ -365,12 +365,17 @@ public final class BuildCommand {
     }
 
     private Progress progress(UUID id, String model, Job job, Set<String> objects) {
-        job.step("Waiting for " + model);
-        BlockNames.Reader written = new BlockNames.Reader();
+        job.step(Progress.Step.WAITING, "");
         return new Progress() {
+            private BlockNames.Reader written = new BlockNames.Reader();
+
             @Override
             public void wrote(String piece) {
-                written.add(piece).stream().filter(name -> !objects.contains(name)).map(names::explain)
+                List<String> found = written.add(piece);
+                if (written.parts() > 0) {
+                    job.step(Step.WRITING, written.parts() == 1 ? "1 part" : written.parts() + " parts");
+                }
+                found.stream().filter(name -> !objects.contains(name)).map(names::explain)
                         .filter(Objects::nonNull).forEach(line -> report(id, line));
             }
 
@@ -380,8 +385,12 @@ public final class BuildCommand {
             }
 
             @Override
-            public void step(String step) {
-                job.step(step);
+            public void step(Step step, String detail) {
+                if (step == Step.RETRYING) {
+                    // The next attempt starts from nothing.
+                    written = new BlockNames.Reader();
+                }
+                job.step(step, detail);
             }
 
             @Override

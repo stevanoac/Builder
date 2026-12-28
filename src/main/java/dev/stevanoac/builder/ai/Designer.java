@@ -20,7 +20,8 @@ public final class Designer {
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final Duration[] retryDelays;
 
-    Designer() {
+    // Has to be public: other packages would silently get the one below, with no retries at all.
+    public Designer() {
         this(Duration.ofSeconds(5), Duration.ofSeconds(15), Duration.ofSeconds(30));
     }
 
@@ -75,8 +76,9 @@ public final class Designer {
             }
             retrying.accept(failure.getMessage() + " Trying again in " + retryDelays[retries].toSeconds()
                     + " s (attempt " + (retries + 2) + " of " + (retryDelays.length + 1) + ").");
-            log.step("Waiting to try again");
+            log.step(Progress.Step.RETRYING, "");
             Thread.sleep(retryDelays[retries]);
+            log.step(Progress.Step.WAITING, "");
         }
     }
 

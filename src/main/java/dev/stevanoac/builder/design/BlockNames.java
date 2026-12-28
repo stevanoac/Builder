@@ -288,6 +288,12 @@ public final class BlockNames {
 
         private final StringBuilder text = new StringBuilder();
         private final Set<String> seen = new HashSet<>();
+        private int parts;
+
+        /** How many parts are complete. */
+        public int parts() {
+            return parts;
+        }
 
         /** The new names in the parts this piece completes. */
         public List<String> add(String piece) {
@@ -296,6 +302,7 @@ public final class BlockNames {
             for (var blocks = BLOCKS.matcher(text); blocks.find(); blocks = BLOCKS.matcher(text)) {
                 NAME.matcher(blocks.group(1)).results().map(name -> name.group(1).strip().toLowerCase(Locale.ROOT))
                         .filter(name -> seen.add(id(name))).forEach(found::add);
+                parts++;
                 text.delete(0, blocks.end());
             }
             return found;

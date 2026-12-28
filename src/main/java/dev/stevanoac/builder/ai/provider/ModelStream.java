@@ -158,9 +158,11 @@ public final class ModelStream {
         }
 
         void thinking(String summary) {
-            log.step(name + " is thinking");
-            summary.replace("**", "").lines().map(String::strip).filter(s -> !s.isEmpty()).findFirst()
-                    .ifPresent(line -> log.accept("Thinking: " + line));
+            String line = summary.replace("**", "").lines().map(String::strip).filter(s -> !s.isEmpty()).findFirst().orElse("");
+            log.step(Progress.Step.THINKING, line);
+            if (!line.isEmpty()) {
+                log.accept("Thinking: " + line);
+            }
         }
 
         /** Throws as soon as the design can't be used, so the rest isn't waited for. */
@@ -168,7 +170,7 @@ public final class ModelStream {
             long now = System.nanoTime();
             if (text.isEmpty()) {
                 log.accept(name + " started writing the design after " + seconds() + " s.");
-                log.step(name + " is writing the design");
+                log.step(Progress.Step.WRITING, "");
                 lastProgress = now;
             }
             // Overlaps the piece before, because a number may be split between the two.

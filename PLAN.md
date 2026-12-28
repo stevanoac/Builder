@@ -69,7 +69,8 @@ Each phase ends in something that works and is pushed to GitHub.
 | 5.1. Fail early | Problems caught before or during the design, clear reasons, `/build cancel`, progress bar, usage totals | An oversized request is stopped before anything is sent |
 | 5.1.1. Sign-in fix | A clear message when `chatgpt.json` belongs to another Windows account | ChatGPT works again after the PC reset |
 | 5.2. Missing blocks | Wrong block names fixed or replaced, and a menu to swap the replacements, without the AI | A design that uses `chain` or a made-up block still gets built |
-| 5.3. Settings | A settings window with connections, model, limits and debug | Every setting in it can be changed without opening a file |
+| 5.3. Settings | A settings window with connections, model, limits and debug | Done |
+| 5.3.1. Colours and live progress | Progress above the hotbar with more detail, a colour for each kind of action, a list of models, settings as a chest | Cancel no longer looks like every other button |
 | 5.4. Your builds | Outline before placing, history window, redo, building again elsewhere | A past build can be placed again without the AI |
 | 6. Release (v1.0) | Claude, README, setup steps | Someone else could install it |
 
@@ -118,7 +119,7 @@ References are for style, not for copying. Don't commit other people's images or
 - **Room in the world:** height can only be checked once the design is known, so that stays at the end.
 - **Reasons:** the answer format gets a field where the AI can say why it can't do something. Gemini's block codes (safety, jailbreak, prohibited content, blocklist) are explained in plain words. ChatGPT's own words are shown when it gives any. When neither gives a reason, the message says so instead of guessing.
 - **Cancel:** `/build cancel` and a [Cancel] button close the request. What the AI already used still counts.
-- **Progress bar:** the step and the time passed. No percentage, because the AI doesn't say how much is left.
+- **Live progress:** a line above the hotbar with the step, what the AI is thinking about or how many parts it has written, the model and the time. No percentage, because the AI doesn't say how much is left.
 - **Usage:** debug shows tokens for each build and today's total per model. As of 2026-12-27 neither service documents a way to see what's left, so there is a link to its usage page. Builds use the free tier or the ChatGPT plan, so there is no price per build to show.
 
 ## Missing blocks (Phase 5.2)
@@ -140,7 +141,8 @@ Before this, one wrong block name threw away the whole design. The case seen so 
 
 - `/builder settings` (admins) opens Minecraft's own dialog window, using Paper's dialog API.
 - **Connections:** Gemini and ChatGPT as connected or not, with buttons to sign in, sign out and test. A key only ever shows as dots, the same number for every key. Keys are still typed into `keys.yml`, never in game.
-- **Settings:** model, `max-size`, `max-blocks` and debug.
+- **Settings:** model, `max-size`, `max-blocks` and debug. The model opens as a list, because Minecraft has no dropdown.
+- **Two looks:** the window, or a chest that is all clicking (`settings-screen`). Neither changes anything until Save.
 - **Info:** today's usage, and how many objects and references there are.
 
 ## Your builds (Phase 5.4)
