@@ -25,7 +25,8 @@ Never reuse Claude or Google subscription login tokens inside the plugin: both f
 - **Paper 26.3**, **Java 25**, Maven, running on a local PC.
 - **WorldEdit** for placing, undo and `.schem` files. FastAsyncWorldEdit should drop in if builds get large.
 - **[Commando](https://github.com/stevanoac/Commando)** v1.0.4 for commands, bundled into the plugin.
-- **Private** GitHub repo. Because WorldEdit is GPL-3.0, use GPL-3.0 if it goes public.
+- **For testing and fun**, on your own server or with friends. Not meant for public servers, so limits per player and protected land are left out.
+- **GPL-3.0**, because WorldEdit uses it. The GitHub repo is private until the user makes it public.
 
 ## Code layout
 
@@ -78,7 +79,7 @@ Each phase ends in something that works and is pushed to GitHub.
 | 5.4. Your builds | Outline before placing, history window, redo, building again elsewhere, debug that stays on, opening messages one by one | Done |
 | 5.5. Settings pages | Settings split into pages, a page of models for each service, and `/builder help` in pages with every command explained | Done |
 | 5.6. More services | OpenAI, Anthropic and OpenCode keys, help commands grouped by colour, README | A real key of each has built something (tested only against fake services so far) |
-| 6. Release (v1.0) | Licence, version 1.0, last check of the README | Someone else could install it |
+| 6. Release (v1.0) | Licence, version 1.0, README with a disclaimer | Prepared. Released once the repo is public and has a v1.0 release |
 
 Phase 4a is the real test of quality. If improved builds are still weak, change the approach before adding more. Claude can move earlier once the API credit is claimed, since it only needs a key.
 

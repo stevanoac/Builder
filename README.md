@@ -2,6 +2,9 @@
 
 A Paper plugin that builds what you describe. Type `/build a small stone watchtower`, an AI designs it, and WorldEdit places it.
 
+> [!IMPORTANT]
+> **Builder is a personal project for testing and fun, not a plugin for public servers.** Use it on your own server or with people you trust, and keep a backup of any world you care about. It has no limits per player and no protection against misuse, and it comes without any warranty.
+
 > [!WARNING]
 > **Anthropic, OpenAI and OpenCode keys haven't been tested with real accounts.** They were written from each service's documentation and only tried against a fake copy of it. If one doesn't work, turn on `/builder debug`, try again, and report the error it shows. Gemini keys and signing in with ChatGPT are tested.
 
@@ -13,7 +16,7 @@ A Paper plugin that builds what you describe. Type `/build a small stone watchto
 
 ## Install
 
-1. Run `mvn package` and copy `target/Builder-1.0-SNAPSHOT.jar` into the server's `plugins` folder, next to WorldEdit.
+1. Run `mvn package` and copy `target/Builder-1.0.jar` into the server's `plugins` folder, next to WorldEdit.
 2. Start the server once, so it creates `plugins/Builder`.
 3. Connect a service.
 4. Type `/build` and what you want.
@@ -52,10 +55,14 @@ Paste a key between the quotes in `plugins/Builder/keys.yml`. If your file is fr
 | `builder.build` | `/build` | Operators |
 | `builder.admin` | `/builder`, the paid services and raising the size limit | Operators |
 
-## Before you let others use it
+## Before you let friends use it
 
 - **Blocks are free.** Players can break a build and keep the blocks, so think twice before giving `builder.build` to players in survival.
-- **Your limits are shared.** Every build uses your key, and there is no limit per player yet.
+- **Your limits are shared.** Every build uses your key, and there is no limit per player.
 - **Protected land is ignored.** Builder doesn't check WorldGuard regions or claims.
 - **A build replaces what is in its way.** Keep it clear of chests and other builds. The outline shows where it will go.
 - **Descriptions leave your server.** They go to the service you picked, with pictures of the build when you improve it. Google may use free-tier requests to improve its products.
+
+## Licence
+
+[GPL-3.0](LICENSE)
