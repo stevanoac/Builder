@@ -66,14 +66,15 @@ Each phase ends in something that works and is pushed to GitHub.
 | 4b. References | Reference pictures and schematics for style | Done |
 | 4c. Object descriptions | The AI looks at each object once and saves a description you can edit | Done |
 | 5. Working with builds | Saving as `.schem`, undo that survives restarts, improving builds from before a restart | Done |
-| 5.1. Fail early | Problems caught before or during the design, clear reasons, `/build cancel`, progress bar, usage totals | An oversized request is stopped before anything is sent |
-| 5.1.1. Sign-in fix | A clear message when `chatgpt.json` belongs to another Windows account | ChatGPT works again after the PC reset |
-| 5.2. Missing blocks | Wrong block names fixed or replaced, and a menu to swap the replacements, without the AI | A design that uses `chain` or a made-up block still gets built |
+| 5.1. Fail early | Problems caught before or during the design, clear reasons, `/build cancel`, progress bar, usage totals | Done |
+| 5.1.1. Sign-in fix | A clear message when `chatgpt.json` belongs to another Windows account | Done |
+| 5.2. Missing blocks | Wrong block names fixed or replaced, and a menu to swap the replacements, without the AI | Done |
 | 5.3. Settings | A settings window with connections, model, limits and debug | Done |
 | 5.3.1. Colours and live progress | Progress above the hotbar with more detail, a colour for each kind of action, a list of models, settings as a chest | Done |
 | 5.3.2. Clearer menus | Space between chat messages, the same layout for every menu item, both services in their own colours | Done |
 | 5.3.3. About | An About item with the plugin, your files, and all-time AI usage with tokens in and out | Done |
-| 5.4. Your builds | Outline before placing, history window, redo, building again elsewhere, debug that stays on, opening messages one by one | A past build can be placed again without the AI |
+| 5.4. Your builds | Outline before placing, history window, redo, building again elsewhere, debug that stays on, opening messages one by one | Done |
+| 5.5. Settings pages | Settings split into Building, Display, Connections, Commands and About, with every command explained | Nobody has to guess what a `--` command does |
 | 6. Release (v1.0) | Claude, README, setup steps | Someone else could install it |
 
 Phase 4a is the real test of quality. If improved builds are still weak, change the approach before adding more. Claude can move earlier once the API credit is claimed, since it only needs a key.
@@ -142,6 +143,7 @@ Before this, one wrong block name threw away the whole design. The case seen so 
 ## Settings (Phase 5.3)
 
 - `/builder settings` (admins) opens Minecraft's own dialog window, using Paper's dialog API.
+- **Pages (Phase 5.5):** Building, Display, Connections, Commands and About. What is filled in stays while switching. Commands explains every command from one list, `CommandInfo`, which the `/build` help uses too; a test fails if a command is missing from it.
 - **Connections:** Gemini and ChatGPT as connected or not, with buttons to sign in, sign out and test. A key only ever shows as dots, the same number for every key. Keys are still typed into `keys.yml`, never in game.
 - **Settings:** model, `max-size`, `max-blocks` and debug. The model opens as a list, because Minecraft has no dropdown.
 - **Two looks:** the window, or a chest that is all clicking (`settings-screen`). Neither changes anything until Save.

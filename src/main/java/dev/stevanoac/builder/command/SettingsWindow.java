@@ -3,6 +3,7 @@ package dev.stevanoac.builder.command;
 import dev.stevanoac.builder.ai.Models;
 import dev.stevanoac.builder.ai.provider.Provider;
 import dev.stevanoac.builder.chat.Chat;
+import dev.stevanoac.builder.chat.CommandInfo;
 import dev.stevanoac.builder.error.BuildException;
 import dev.stevanoac.builder.storage.ObjectFolder;
 import dev.stevanoac.builder.storage.ReferenceFolder;
@@ -19,6 +20,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.JoinConfiguration;
 import net.kyori.adventure.text.event.ClickCallback;
 import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -31,7 +33,9 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.logging.Level;
@@ -40,31 +44,52 @@ import java.util.stream.Stream;
 /** /builder settings, as a window to type in or as a chest to click in. Shows whether keys are there, but never any part of them. */
 final class SettingsWindow {
 
-    /** What is filled in. {@code maxBlocks} is what the player typed, which may not be a number. */
-    private record Values(String model, int maxSize, String maxBlocks, boolean outline, boolean debug, boolean chest) {
+    private enum Page {
+        BUILDING("Building", "Model, limits and outline", Material.BRICKS),
+        DISPLAY("Display", "Debug and how the settings look", Material.PAINTING),
+        CONNECTIONS("Connections", "Gemini and ChatGPT", Material.ENDER_EYE),
+        COMMANDS("Commands", "What every command does", Material.WRITABLE_BOOK),
+        ABOUT("About", "Your files and what the AI used", Material.BOOK);
+
+        final String title, about;
+        final Material icon;
+
+        Page(String title, String about, Material icon) {
+            this.title = title;
+            this.about = about;
+            this.icon = icon;
+        }
+    }
+
+    /** What is filled in, and the open page: null for the window's list of pages. {@code maxBlocks} is what the player typed, which may not be a number. */
+    private record Values(Page page, String model, int maxSize, String maxBlocks, boolean outline, boolean debug, boolean chest) {
+
+        Values withPage(Page page) {
+            return new Values(page, model, maxSize, maxBlocks, outline, debug, chest);
+        }
 
         Values withModel(String model) {
-            return new Values(model, maxSize, maxBlocks, outline, debug, chest);
+            return new Values(page, model, maxSize, maxBlocks, outline, debug, chest);
         }
 
         Values withMaxSize(int maxSize) {
-            return new Values(model, Math.clamp(maxSize, 1, BuildCommand.LARGEST), maxBlocks, outline, debug, chest);
+            return new Values(page, model, Math.clamp(maxSize, 1, BuildCommand.LARGEST), maxBlocks, outline, debug, chest);
         }
 
         Values withMaxBlocks(long maxBlocks) {
-            return new Values(model, maxSize, String.valueOf(Math.max(1, maxBlocks)), outline, debug, chest);
+            return new Values(page, model, maxSize, String.valueOf(Math.max(1, maxBlocks)), outline, debug, chest);
         }
 
         Values withOutline(boolean outline) {
-            return new Values(model, maxSize, maxBlocks, outline, debug, chest);
+            return new Values(page, model, maxSize, maxBlocks, outline, debug, chest);
         }
 
         Values withDebug(boolean debug) {
-            return new Values(model, maxSize, maxBlocks, outline, debug, chest);
+            return new Values(page, model, maxSize, maxBlocks, outline, debug, chest);
         }
 
         Values withChest(boolean chest) {
-            return new Values(model, maxSize, maxBlocks, outline, debug, chest);
+            return new Values(page, model, maxSize, maxBlocks, outline, debug, chest);
         }
     }
 
@@ -103,7 +128,7 @@ final class SettingsWindow {
     void open(Player player) {
         plugin.reloadConfig();
         FileConfiguration config = plugin.getConfig();
-        show(player, new Values(models.current(), Math.clamp(config.getInt("max-size", 64), 1, BuildCommand.LARGEST),
+        show(player, new Values(inChest(config) ? Page.BUILDING : null, models.current(), Math.clamp(config.getInt("max-size", 64), 1, BuildCommand.LARGEST),
                 String.valueOf(Math.max(1, config.getLong("max-blocks", 100_000))), BuildCommand.outlines(config), debugging.on(player),
                 inChest(config)), List.of());
     }
@@ -119,8 +144,9 @@ final class SettingsWindow {
             onMainThread(player, () -> {
                 // The screen in use, not the one that may be picked but isn't saved yet.
                 if (inChest(plugin.getConfig())) {
-                    ChestWindow window = new ChestWindow(5 * ROW, Component.text("Builder Settings"), null);
-                    fill(player, window, values, status, notes);
+                    ChestWindow window = new ChestWindow(6 * ROW, Component.text("Builder Settings"), null);
+                    // The look may have been switched since, and only the window has a list of pages.
+                    fill(player, window, values.page == null ? values.withPage(Page.BUILDING) : values, status, notes);
                     window.open(player);
                 } else {
                     player.showDialog(dialog(player, values, status, notes));
@@ -132,42 +158,71 @@ final class SettingsWindow {
     private Dialog dialog(Player player, Values values, Status status, List<Component> notes) {
         List<DialogBody> body = new ArrayList<>();
         if (!notes.isEmpty()) {
-            body.add(DialogBody.plainMessage(Component.join(JoinConfiguration.newlines(), notes), 300));
+            body.add(message(notes));
         }
-        body.add(DialogBody.plainMessage(Component.join(JoinConfiguration.newlines(),
-                connections(status)), 300));
-        boolean signedIn = status.chatGptProblem == null;
-        List<ActionButton> buttons = List.of(
-                button(Component.text().append(Component.text("Model: ", NamedTextColor.WHITE)).append(Chat.model(values.model, Chat.AI))
-                                .append(Component.text(" ▼", NamedTextColor.GRAY)).build(), "Pick one from a list", player, values, now -> pickModel(player, now)),
-                button(Component.text("Save", Chat.GO), "Applies to the next build", player, values, now -> save(player, now)),
-                button(Component.text("Test Connections", Chat.INFO), "Doesn't use any tokens", player, values, now -> test(player, now)),
-                button(Component.text("About", Chat.INFO), "Your files and what the AI used", player, values, now -> showAbout(player, now, status)),
-                signedIn ? button(Chat.text("Sign Out Of ChatGPT", Chat.STOP), "Builds can't use your plan until you sign in again", player, values,
-                                now -> signOut.accept(player))
-                        : button(Chat.text("Sign In To ChatGPT", Chat.GO), "Builds then use your ChatGPT plan", player, values, now -> signIn.accept(player)));
+        List<DialogInput> inputs = new ArrayList<>();
+        List<ActionButton> buttons = new ArrayList<>();
+        switch (values.page) {
+            case null -> {
+                body.add(message(List.of(Component.text("Nothing changes until you save.", NamedTextColor.GRAY))));
+                for (Page page : Page.values()) {
+                    buttons.add(button(Component.text(page.title, NamedTextColor.WHITE), page.about, player, values,
+                            now -> show(player, now.withPage(page), List.of())));
+                }
+            }
+            case BUILDING -> {
+                inputs.add(DialogInput.numberRange("max_size", Component.text("Largest Build, Blocks Per Side"), 1, BuildCommand.LARGEST)
+                        .step(1f).initial((float) values.maxSize).width(300).build());
+                inputs.add(DialogInput.text("max_blocks", Component.text("Most Blocks In One Build")).width(300)
+                        .maxLength(20).initial(values.maxBlocks).build());
+                inputs.add(DialogInput.bool("outline", Component.text("Show An Outline Before Placing")).initial(values.outline).build());
+                buttons.add(button(Component.text().append(Component.text("Model: ", NamedTextColor.WHITE)).append(Chat.model(values.model, Chat.AI))
+                        .append(Component.text(" ▼", NamedTextColor.GRAY)).build(), "Pick one from a list", player, values, now -> pickModel(player, now)));
+            }
+            case DISPLAY -> {
+                inputs.add(DialogInput.bool("debug", Component.text("Show Build Progress In My Chat (Debug)")).initial(values.debug).build());
+                inputs.add(DialogInput.bool("chest", Component.text("Show These Settings As A Chest Instead")).initial(values.chest).build());
+            }
+            case CONNECTIONS -> {
+                List<Component> lines = new ArrayList<>(connection(false, status.geminiProblem, KEY_ADDED));
+                lines.addAll(connection(true, status.chatGptProblem, SIGNED_IN));
+                body.add(message(lines));
+                buttons.add(button(Component.text("Test Connections", Chat.INFO), "Doesn't use any tokens", player, values, now -> test(player, now)));
+                buttons.add(status.chatGptProblem == null
+                        ? button(Chat.text("Sign Out Of ChatGPT", Chat.STOP), "Closes this without saving", player, values, now -> signOut.accept(player))
+                        : button(Chat.text("Sign In To ChatGPT", Chat.GO), "Closes this without saving", player, values, now -> signIn.accept(player)));
+            }
+            case COMMANDS -> {
+                for (CommandInfo.Section section : CommandInfo.Section.values()) {
+                    List<Component> lines = new ArrayList<>(List.of(Component.text(section.title, section.colour, TextDecoration.BOLD)));
+                    CommandInfo.ALL.stream().filter(one -> one.section() == section).forEach(one -> {
+                        lines.add(Component.empty());
+                        lines.add(one.name());
+                        lines.add(Chat.text(one.details(), NamedTextColor.GRAY));
+                        if (one.button() != null) {
+                            lines.add(ChestWindow.value("Chat Button", Component.text("[" + one.button() + "]", one.colour())));
+                        }
+                    });
+                    body.add(message(lines));
+                }
+            }
+            case ABOUT -> body.add(message(status.about));
+        }
+        if (values.page == null || !inputs.isEmpty()) {
+            buttons.add(button(Component.text("Save", Chat.GO), "Applies to the next build", player, values, now -> save(player, now)));
+        }
+        ActionButton exit = values.page == null ? ActionButton.builder(Component.text("Close")).build()
+                : button(Component.text("Back", NamedTextColor.GRAY), "Keeps what you filled in", player, values,
+                        now -> show(player, now.withPage(null), List.of()));
         return Dialog.create(factory -> factory.empty()
-                .base(DialogBase.builder(Component.text("Builder Settings", Chat.INFO)).body(body).inputs(List.of(
-                        DialogInput.numberRange("max_size", Component.text("Largest Build, Blocks Per Side"), 1, BuildCommand.LARGEST)
-                                .step(1f).initial((float) values.maxSize).width(300).build(),
-                        DialogInput.text("max_blocks", Component.text("Most Blocks In One Build")).width(300)
-                                .maxLength(20).initial(values.maxBlocks).build(),
-                        DialogInput.bool("outline", Component.text("Show An Outline Before Placing"))
-                                .initial(values.outline).build(),
-                        DialogInput.bool("debug", Component.text("Show Build Progress In My Chat (Debug)"))
-                                .initial(values.debug).build(),
-                        DialogInput.bool("chest", Component.text("Show These Settings As A Chest Instead"))
-                                .initial(values.chest).build())).build())
-                .type(DialogType.multiAction(buttons).columns(1).exitAction(ActionButton.builder(Component.text("Close")).build()).build()));
+                .base(DialogBase.builder(Component.text(values.page == null ? "Builder Settings" : values.page.title, Chat.INFO))
+                        .body(body).inputs(inputs).build())
+                // A window needs at least one button besides the one that leaves it.
+                .type(buttons.isEmpty() ? DialogType.notice(exit) : DialogType.multiAction(buttons).columns(1).exitAction(exit).build()));
     }
 
-    private void showAbout(Player player, Values values, Status status) {
-        ActionButton back = button(Component.text("Back", NamedTextColor.GRAY), "Keeps what you filled in", player, values,
-                now -> show(player, values, List.of()));
-        player.showDialog(Dialog.create(factory -> factory.empty()
-                .base(DialogBase.builder(Component.text("About Builder", Chat.INFO)).body(List.of(DialogBody.plainMessage(
-                        Component.join(JoinConfiguration.newlines(), status.about), 300))).build())
-                .type(DialogType.notice(back))));
+    private static DialogBody message(List<Component> lines) {
+        return DialogBody.plainMessage(Component.join(JoinConfiguration.newlines(), lines), 300);
     }
 
     /** Reads files, so never call it on the main thread. */
@@ -236,57 +291,100 @@ final class SettingsWindow {
         return Models.isChatGpt(model) ? "Uses your ChatGPT plan" : "Uses your Gemini key";
     }
 
+    /** Pages at the top, the open one in the middle, save and close at the bottom. */
     private void fill(Player player, ChestWindow window, Values values, Status status, List<Component> notes) {
         Consumer<Values> change = now -> fill(player, window, now, status, notes);
-        put(player, window, 10, item(Material.NETHER_STAR, Component.text("Model", Chat.AI), "The AI that designs your builds",
+        window.clear();
+        for (Page page : Page.values()) {
+            boolean open = page == values.page;
+            ItemStack tab = item(page.icon, Component.text(page.title, open ? Chat.GO : NamedTextColor.WHITE), page.about, List.of(),
+                    open ? Component.text("✔ Open Now", Chat.GO) : ChestWindow.hint("Left Click", "Open"));
+            tab.editMeta(meta -> meta.setEnchantmentGlintOverride(open));
+            put(player, window, 2 + page.ordinal(), tab, open ? null : click -> change.accept(values.withPage(page)));
+        }
+        ItemStack line = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
+        line.editMeta(meta -> meta.setHideTooltip(true));
+        for (int i = 0; i < ROW; i++) {
+            window.put(ROW + i, line, null);
+        }
+        switch (values.page) {
+            case BUILDING -> fillBuilding(player, window, values, change);
+            case DISPLAY -> {
+                put(player, window, 30, item(values.debug ? Material.LIME_DYE : Material.GRAY_DYE, Component.text("Debug", Chat.CHANGE),
+                                "Shows build progress in your chat", List.of(value(onOff(values.debug))),
+                                ChestWindow.hint("Left Click", values.debug ? "Turn Off" : "Turn On")),
+                        click -> change.accept(values.withDebug(!values.debug)));
+                put(player, window, 32, item(Material.PAINTING, Component.text("Settings Screen", Chat.CHANGE), "The window lets you type numbers",
+                                List.of(option("Chest", values.chest), option("Window", !values.chest)), ChestWindow.hint("Left Click", "Switch")),
+                        click -> change.accept(values.withChest(!values.chest)));
+            }
+            case CONNECTIONS -> fillConnections(player, window, values, status, notes);
+            case COMMANDS -> fillCommands(window);
+            case ABOUT -> window.put(31, item(Material.BOOK, Component.text("About", Chat.INFO), "Your files and what the AI used", status.about), null);
+        }
+        put(player, window, 48, item(Material.EMERALD, Component.text("Save", Chat.GO), "Applies to the next build", List.of(),
+                ChestWindow.hint("Left Click", "Save And Close")), click -> {
+            player.closeInventory();
+            save(player, values);
+        });
+        put(player, window, 50, item(Material.BARRIER, Component.text("Close", Chat.STOP), "Changes nothing", List.of(),
+                ChestWindow.hint("Left Click", "Close Without Saving")), click -> player.closeInventory());
+    }
+
+    private void fillBuilding(Player player, ChestWindow window, Values values, Consumer<Values> change) {
+        put(player, window, 28, item(Material.NETHER_STAR, Component.text("Model", Chat.AI), "The AI that designs your builds",
                 List.of(value(Chat.model(values.model, Chat.GO))),
                 ChestWindow.hint("Left Click", "Pick Another")), click -> pickModelInChest(player, values));
-        put(player, window, 11, item(Material.SCAFFOLDING, Component.text("Largest Build", Chat.CHANGE), "Blocks along each side",
+        put(player, window, 30, item(Material.SCAFFOLDING, Component.text("Largest Build", Chat.CHANGE), "Blocks along each side",
                         List.of(value(Component.text(values.maxSize, Chat.GO))),
                         ChestWindow.hint("Left Click", "+8"), ChestWindow.hint("Right Click", "-8"), ChestWindow.hint("Hold Shift", "1 At A Time")),
                 click -> change.accept(values.withMaxSize(values.maxSize + step(click, 8, 1))));
-        put(player, window, 12, item(Material.BRICKS, Component.text("Most Blocks", Chat.CHANGE), "Blocks in one whole build",
+        put(player, window, 32, item(Material.BRICKS, Component.text("Most Blocks", Chat.CHANGE), "Blocks in one whole build",
                         List.of(value(Component.text(String.format(Locale.US, "%,d", number(values.maxBlocks)), Chat.GO))),
                         ChestWindow.hint("Left Click", "+10,000"), ChestWindow.hint("Right Click", "-10,000"), ChestWindow.hint("Hold Shift", "1,000 At A Time")),
                 click -> change.accept(values.withMaxBlocks(number(values.maxBlocks) + step(click, 10_000, 1_000))));
-        put(player, window, 14, item(Material.STRUCTURE_VOID, Component.text("Outline", Chat.CHANGE), "Shows where a build will go before placing it",
+        put(player, window, 34, item(Material.STRUCTURE_VOID, Component.text("Outline", Chat.CHANGE), "Shows where a build will go before placing it",
                         List.of(value(onOff(values.outline))), ChestWindow.hint("Left Click", values.outline ? "Turn Off" : "Turn On")),
                 click -> change.accept(values.withOutline(!values.outline)));
-        put(player, window, 15, item(values.debug ? Material.LIME_DYE : Material.GRAY_DYE, Component.text("Debug", Chat.CHANGE),
-                        "Shows build progress in your chat", List.of(value(onOff(values.debug))),
-                        ChestWindow.hint("Left Click", values.debug ? "Turn Off" : "Turn On")),
-                click -> change.accept(values.withDebug(!values.debug)));
-        put(player, window, 16, item(Material.PAINTING, Component.text("Settings Screen", Chat.CHANGE), "The window lets you type numbers",
-                        List.of(option("Chest", values.chest), option("Window", !values.chest)), ChestWindow.hint("Left Click", "Switch")),
-                click -> change.accept(values.withChest(!values.chest)));
-        boolean signedIn = status.chatGptProblem == null;
-        List<Component> connections = new ArrayList<>(connections(status));
-        if (!notes.isEmpty()) {
-            connections.add(Component.empty());
-            connections.addAll(notes);
-        }
-        put(player, window, 21, item(Material.ENDER_EYE, Component.text("Connections", Chat.INFO), "The services you can use",
-                        connections, ChestWindow.hint("Left Click", "Test Them (Uses No Tokens)")),
+    }
+
+    private void fillConnections(Player player, ChestWindow window, Values values, Status status, List<Component> notes) {
+        window.put(29, item(Material.AMETHYST_SHARD, Chat.provider(false), "Uses the key in plugins/Builder/keys.yml",
+                connection(false, status.geminiProblem, KEY_ADDED)), null);
+        put(player, window, 31, item(Material.ENDER_EYE, Component.text("Test Connections", Chat.INFO), "Checks both, without using tokens", notes,
+                        ChestWindow.hint("Left Click", "Test")),
                 click -> {
                     // Changes made while it runs would be lost when the results open it again.
                     player.closeInventory();
                     test(player, values);
                 });
-        put(player, window, 22, item(signedIn ? Material.RED_DYE : Material.ENDER_PEARL,
-                        signedIn ? Chat.text("Sign Out Of ChatGPT", Chat.STOP) : Chat.text("Sign In To ChatGPT", Chat.GO),
-                        "Closes this without saving", List.of(), ChestWindow.hint("Left Click", signedIn ? "Sign Out" : "Sign In")),
+        boolean signedIn = status.chatGptProblem == null;
+        put(player, window, 33, item(Material.ENDER_PEARL, Chat.provider(true), "Uses your own ChatGPT plan",
+                        connection(true, status.chatGptProblem, SIGNED_IN),
+                        ChestWindow.hint("Left Click", (signedIn ? "Sign Out" : "Sign In") + " (Closes Without Saving)")),
                 click -> {
                     player.closeInventory();
                     (signedIn ? signOut : signIn).accept(player);
                 });
-        put(player, window, 23, item(Material.BOOK, Component.text("About", Chat.INFO), "Your files and what the AI used", status.about), null);
-        put(player, window, 30, item(Material.EMERALD, Component.text("Save", Chat.GO), "Applies to the next build", List.of(),
-                ChestWindow.hint("Left Click", "Save And Close")), click -> {
-            player.closeInventory();
-            save(player, values);
-        });
-        put(player, window, 32, item(Material.BARRIER, Component.text("Close", Chat.STOP), "Changes nothing", List.of(),
-                ChestWindow.hint("Left Click", "Close Without Saving")), click -> player.closeInventory());
+    }
+
+    /** Designing on the first row, placing and builds on the second, setup on the third. */
+    private static void fillCommands(ChestWindow window) {
+        Map<CommandInfo.Section, Integer> next = new EnumMap<>(Map.of(CommandInfo.Section.DESIGNING, 2 * ROW, CommandInfo.Section.PLACING, 3 * ROW,
+                CommandInfo.Section.BUILDS, 3 * ROW + 4, CommandInfo.Section.SETUP, 4 * ROW));
+        for (CommandInfo command : CommandInfo.ALL) {
+            List<Component> details = new ArrayList<>(ChestWindow.wrapped(command.details()).stream().map(line -> line.color(NamedTextColor.WHITE)).toList());
+            if (command.button() != null) {
+                details.add(Component.empty());
+                details.add(ChestWindow.value("Chat Button", Component.text("[" + command.button() + "]", command.colour())));
+            }
+            window.put(next.merge(command.section(), 1, Integer::sum) - 1, item(dye(command.colour()), command.name(), command.summary(), details), null);
+        }
+    }
+
+    private static Material dye(TextColor colour) {
+        return colour.equals(Chat.AI) ? Material.PURPLE_DYE : colour.equals(Chat.STOP) ? Material.RED_DYE : colour.equals(Chat.GO) ? Material.LIME_DYE
+                : colour.equals(Chat.CHANGE) ? Material.YELLOW_DYE : Material.LIGHT_BLUE_DYE;
     }
 
     private void pickModelInChest(Player player, Values values) {
@@ -358,7 +456,7 @@ final class SettingsWindow {
         return Stream.concat(models.all().stream(), Stream.of(current)).distinct().toList();
     }
 
-    /** {@code click} gets what is filled in now. {@code shown} has what the window can't send back, such as the model. */
+    /** {@code click} gets what is filled in now. {@code shown} has what this page can't send back, such as the model. */
     private ActionButton button(Component label, String about, Player player, Values shown, Consumer<Values> click) {
         return ActionButton.builder(label).tooltip(Chat.text(about, NamedTextColor.WHITE)).width(260).action(DialogAction.customClick(
                 (answer, who) -> onMainThread(player, () -> {
@@ -371,8 +469,14 @@ final class SettingsWindow {
     private static Values read(DialogResponseView answer, Values shown) {
         Float size = answer.getFloat("max_size");
         String blocks = answer.getText("max_blocks");
-        return new Values(shown.model, size == null ? shown.maxSize : Math.round(size), blocks == null ? shown.maxBlocks : blocks,
-                Boolean.TRUE.equals(answer.getBoolean("outline")), Boolean.TRUE.equals(answer.getBoolean("debug")), Boolean.TRUE.equals(answer.getBoolean("chest")));
+        return new Values(shown.page, shown.model, size == null ? shown.maxSize : Math.round(size), blocks == null ? shown.maxBlocks : blocks,
+                checked(answer, "outline", shown.outline), checked(answer, "debug", shown.debug), checked(answer, "chest", shown.chest));
+    }
+
+    private static boolean checked(DialogResponseView answer, String name, boolean shown) {
+        // Null if that box is on another page.
+        Boolean checked = answer.getBoolean(name);
+        return checked == null ? shown : checked;
     }
 
     private void save(Player player, Values values) {
@@ -382,7 +486,7 @@ final class SettingsWindow {
             return;
         }
         if (maxBlocks < 1) {
-            show(player, values, List.of(Component.text("Nothing is saved yet: most blocks has to be a whole number from 1 up.", Chat.STOP)));
+            show(player, values.withPage(Page.BUILDING), List.of(Component.text("Nothing is saved yet: most blocks has to be a whole number from 1 up.", Chat.STOP)));
             return;
         }
         FileConfiguration config;
@@ -454,12 +558,6 @@ final class SettingsWindow {
         plugin.getLogger().info("Tested " + name + ": " + (problem == null ? "it works" : problem));
         return problem == null ? List.of(Chat.text("✔ " + name + " Works", Chat.GO))
                 : explained(Chat.text("✖ " + name + " Doesn't Work", Chat.STOP), problem);
-    }
-
-    private static List<Component> connections(Status status) {
-        List<Component> lines = new ArrayList<>(connection(false, status.geminiProblem, KEY_ADDED));
-        lines.addAll(connection(true, status.chatGptProblem, SIGNED_IN));
-        return lines;
     }
 
     private static List<Component> connection(boolean chatGpt, String problem, String ready) {

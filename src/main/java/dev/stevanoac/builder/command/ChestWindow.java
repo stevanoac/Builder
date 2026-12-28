@@ -17,6 +17,7 @@ import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -40,6 +41,11 @@ final class ChestWindow implements InventoryHolder {
     void put(int slot, ItemStack item, Consumer<ClickType> click) {
         inventory.setItem(slot, item);
         clicks[slot] = click;
+    }
+
+    void clear() {
+        inventory.clear();
+        Arrays.fill(clicks, null);
     }
 
     void open(Player player) {

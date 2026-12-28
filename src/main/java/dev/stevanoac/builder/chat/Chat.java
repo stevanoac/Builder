@@ -195,22 +195,13 @@ public final class Chat {
                 .append(Component.text("Builder", INFO, TextDecoration.BOLD))
                 .append(Component.text(" » ", NamedTextColor.DARK_GRAY))
                 .append(model(currentModel, AI)));
-        heading(to, "Build", AI);
-        command(to, "/build <description>", AI, "Design and place a build", ClickEvent.suggestCommand("/build "));
-        command(to, "/build --ref <folder> <description>", AI, "Copy a style", ClickEvent.suggestCommand("/build --ref "));
-        command(to, "/build improve <what to change>", AI, "Fix or change your last build", ClickEvent.suggestCommand("/build improve "));
-        command(to, "/build cancel", STOP, "Stop the design being made", ClickEvent.runCommand("/build cancel"));
-        heading(to, "Your builds", CHANGE);
-        command(to, "/build history", INFO, "Go to a build, or build it again", ClickEvent.runCommand("/build history"));
-        command(to, "/build --blocks", CHANGE, "Change blocks the AI got wrong", ClickEvent.runCommand("/build --blocks"));
-        command(to, "/build undo", STOP, "Remove your last build", ClickEvent.runCommand("/build undo"));
-        command(to, "/build redo", GO, "Bring it back", ClickEvent.runCommand("/build redo"));
-        command(to, "/build save <name>", GO, "Keep your last build as an object", ClickEvent.suggestCommand("/build save "));
-        heading(to, "Setup", INFO);
-        command(to, "/builder settings", CHANGE, "Model, limits, debug and connections", ClickEvent.runCommand("/builder settings"));
-        command(to, "/builder objects", INFO, "List your own objects", ClickEvent.runCommand("/builder objects"));
-        command(to, "/builder describe", AI, "Let the AI describe your objects", ClickEvent.runCommand("/builder describe"));
-        command(to, "/builder login", GO, "Use your ChatGPT plan", ClickEvent.runCommand("/builder login"));
+        for (CommandInfo.Section section : CommandInfo.Section.values()) {
+            List<CommandInfo> commands = CommandInfo.ALL.stream().filter(one -> one.section() == section && one.inHelp()).toList();
+            if (!commands.isEmpty()) {
+                heading(to, section.title, section.colour);
+                commands.forEach(one -> command(to, one));
+            }
+        }
         to.sendMessage(Component.empty());
         String example = "/build a small stone watchtower";
         to.sendMessage(Component.text()
@@ -304,16 +295,14 @@ public final class Chat {
                 .clickEvent(click).hoverEvent(text(hover, colour)).build();
     }
 
-    private static void command(Audience to, String syntax, TextColor colour, String description, ClickEvent<?> click) {
-        // What the player fills in looks different from what they type as it is.
-        String fixed = syntax.replaceFirst(" <.*", "");
+    private static void command(Audience to, CommandInfo command) {
+        boolean runs = command.fixed().equals(command.syntax());
         to.sendMessage(Component.text()
-                .append(Component.text(fixed, colour))
-                .append(Component.text(syntax.substring(fixed.length()), NamedTextColor.WHITE))
+                .append(command.name())
                 .append(Component.text(" » ", NamedTextColor.DARK_GRAY))
-                .append(text(description, NamedTextColor.GRAY))
-                .clickEvent(click)
-                .hoverEvent(Component.text(click.action() == ClickEvent.Action.RUN_COMMAND
-                        ? "Click to run" : "Click to type it", colour)));
+                .append(text(command.summary(), NamedTextColor.GRAY))
+                .clickEvent(runs ? ClickEvent.runCommand(command.syntax()) : ClickEvent.suggestCommand(command.fixed() + " "))
+                .hoverEvent(Component.text().append(text(command.details(), NamedTextColor.WHITE)).appendNewline()
+                        .append(Component.text(runs ? "Click to run" : "Click to type it", command.colour())).build()));
     }
 }
