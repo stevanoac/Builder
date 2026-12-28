@@ -1,5 +1,6 @@
 package dev.stevanoac.builder.command;
 
+import dev.stevanoac.builder.chat.Chat;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -50,6 +51,7 @@ final class ChestWindow implements InventoryHolder {
         return inventory;
     }
 
+    /** Every item reads the same: its name, a grey description right below, then a gap, its value, a gap, and what clicks do. */
     static ItemStack named(Material material, Component name, Component... about) {
         ItemStack item = new ItemStack(material);
         item.editMeta(meta -> meta.itemName(name));
@@ -60,6 +62,15 @@ final class ChestWindow implements InventoryHolder {
         item.lore(Stream.of(lines).map(line -> line.colorIfAbsent(NamedTextColor.GRAY)
                 .decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE)).toList());
         return item;
+    }
+
+    /** {@code how} is the click, such as "Left click". */
+    static Component hint(String how, String what) {
+        return Component.text().append(Component.text(how + ": ", Chat.CHANGE)).append(Component.text(what, NamedTextColor.WHITE)).build();
+    }
+
+    static Component value(String name, Component value) {
+        return Component.text().append(Component.text(name + ": ", NamedTextColor.WHITE)).append(value).build();
     }
 
     /** Closes every window, because without the plugin its items could be taken out. */

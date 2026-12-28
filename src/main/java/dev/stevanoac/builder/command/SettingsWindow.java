@@ -17,10 +17,8 @@ import io.papermc.paper.registry.data.dialog.input.DialogInput;
 import io.papermc.paper.registry.data.dialog.type.DialogType;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.JoinConfiguration;
-import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.event.ClickCallback;
 import net.kyori.adventure.text.format.NamedTextColor;
-import net.kyori.adventure.text.format.TextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.configuration.file.FileConfiguration;
@@ -70,8 +68,8 @@ final class SettingsWindow {
     private record Status(String geminiProblem, String chatGptProblem, String today, int objects, int references) {}
 
     /** The same for every key, so not even its length shows. */
-    private static final String KEY_ADDED = "key added  ●●●●●●●●";
-    private static final String SIGNED_IN = "signed in";
+    private static final String KEY_ADDED = "Key added ●●●●●●●●";
+    private static final String SIGNED_IN = "Signed in";
     private static final int ROW = 9;
 
     private final JavaPlugin plugin;
@@ -132,17 +130,18 @@ final class SettingsWindow {
             body.add(DialogBody.plainMessage(Component.join(JoinConfiguration.newlines(), notes), 300));
         }
         body.add(DialogBody.plainMessage(Component.join(JoinConfiguration.newlines(),
-                status("Gemini", status.geminiProblem, KEY_ADDED), status("ChatGPT", status.chatGptProblem, SIGNED_IN)), 300));
-        body.add(DialogBody.plainMessage(Component.text(status.today + "\nObjects: " + status.objects
-                + "   Reference folders: " + status.references, NamedTextColor.GRAY), 300));
+                connections(status)), 300));
+        body.add(DialogBody.plainMessage(Chat.text(status.today + "\nObjects: " + status.objects
+                + "\nReference folders: " + status.references, NamedTextColor.GRAY), 300));
         boolean signedIn = status.chatGptProblem == null;
         List<ActionButton> buttons = List.of(
-                button("Model: " + values.model + "  ▼", Chat.AI, "Pick one from a list", player, values, now -> pickModel(player, now)),
-                button("Save", Chat.GO, "Applies to the next build", player, values, now -> save(player, now)),
-                button("Test connections", Chat.INFO, "Doesn't use any tokens", player, values, now -> test(player, now)),
-                signedIn ? button("Sign out of ChatGPT", Chat.STOP, "Builds can't use your plan until you sign in again", player, values,
+                button(Component.text().append(Component.text("Model: ", NamedTextColor.WHITE)).append(Chat.model(values.model, Chat.AI))
+                                .append(Component.text(" ▼", NamedTextColor.GRAY)).build(), "Pick one from a list", player, values, now -> pickModel(player, now)),
+                button(Component.text("Save", Chat.GO), "Applies to the next build", player, values, now -> save(player, now)),
+                button(Component.text("Test connections", Chat.INFO), "Doesn't use any tokens", player, values, now -> test(player, now)),
+                signedIn ? button(Chat.text("Sign out of ChatGPT", Chat.STOP), "Builds can't use your plan until you sign in again", player, values,
                                 now -> signOut.accept(player))
-                        : button("Sign in to ChatGPT", Chat.GO, "Builds then use your ChatGPT plan", player, values, now -> signIn.accept(player)));
+                        : button(Chat.text("Sign in to ChatGPT", Chat.GO), "Builds then use your ChatGPT plan", player, values, now -> signIn.accept(player)));
         return Dialog.create(factory -> factory.empty()
                 .base(DialogBase.builder(Component.text("Builder settings", Chat.INFO)).body(body).inputs(List.of(
                         DialogInput.numberRange("max_size", Component.text("Largest build, blocks per side"), 1, BuildCommand.LARGEST)
@@ -161,10 +160,12 @@ final class SettingsWindow {
         List<ActionButton> buttons = new ArrayList<>();
         for (String model : choices(values.model)) {
             boolean chosen = model.equals(values.model);
-            buttons.add(button((chosen ? "✔ " : "") + model, chosen ? Chat.GO : NamedTextColor.WHITE, provider(model), player, values,
+            buttons.add(button(Component.text().append(Component.text(chosen ? "✔ " : "", Chat.GO))
+                            .append(Chat.model(model, chosen ? Chat.GO : NamedTextColor.WHITE)).build(),
+                    chosen ? "Already selected" : provider(model), player, values,
                     now -> show(player, values.withModel(model), List.of())));
         }
-        ActionButton back = button("Back", NamedTextColor.GRAY, "Keep " + values.model, player, values, now -> show(player, values, List.of()));
+        ActionButton back = button(Component.text("Back", NamedTextColor.GRAY), "Keep " + values.model, player, values, now -> show(player, values, List.of()));
         player.showDialog(Dialog.create(factory -> factory.empty()
                 .base(DialogBase.builder(Component.text("Pick a model", Chat.AI)).build())
                 .type(DialogType.multiAction(buttons).columns(1).exitAction(back).build())));
@@ -176,48 +177,56 @@ final class SettingsWindow {
 
     private void fill(Player player, ChestWindow window, Values values, Status status, List<Component> notes) {
         Consumer<Values> change = now -> fill(player, window, now, status, notes);
-        put(player, window, 10, ChestWindow.named(Material.NETHER_STAR, Component.text("Model", Chat.AI),
-                Component.text(values.model, NamedTextColor.WHITE), Component.text("Click to pick another")), click -> pickModelInChest(player, values));
-        put(player, window, 11, ChestWindow.named(Material.SCAFFOLDING, Component.text("Largest build", Chat.CHANGE),
-                        Component.text(values.maxSize + " blocks per side", NamedTextColor.WHITE), Component.text("Left click: 8 more"),
-                        Component.text("Right click: 8 less"), Component.text("Hold shift for 1 at a time")),
+        put(player, window, 10, item(Material.NETHER_STAR, Component.text("Model", Chat.AI), "The AI that designs your builds",
+                List.of(value(Chat.model(values.model, Chat.GO))),
+                ChestWindow.hint("Left click", "pick another")), click -> pickModelInChest(player, values));
+        put(player, window, 11, item(Material.SCAFFOLDING, Component.text("Largest build", Chat.CHANGE), "Blocks along each side",
+                        List.of(value(Component.text(values.maxSize, Chat.GO))),
+                        ChestWindow.hint("Left click", "+8"), ChestWindow.hint("Right click", "-8"), ChestWindow.hint("Hold Shift", "1 at a time")),
                 click -> change.accept(values.withMaxSize(values.maxSize + step(click, 8, 1))));
-        put(player, window, 12, ChestWindow.named(Material.BRICKS, Component.text("Most blocks in one build", Chat.CHANGE),
-                        Component.text(String.format(Locale.US, "%,d blocks", number(values.maxBlocks)), NamedTextColor.WHITE),
-                        Component.text("Left click: 10,000 more"), Component.text("Right click: 10,000 less"),
-                        Component.text("Hold shift for 1,000 at a time")),
+        put(player, window, 12, item(Material.BRICKS, Component.text("Most blocks", Chat.CHANGE), "Blocks in one whole build",
+                        List.of(value(Component.text(String.format(Locale.US, "%,d", number(values.maxBlocks)), Chat.GO))),
+                        ChestWindow.hint("Left click", "+10,000"), ChestWindow.hint("Right click", "-10,000"), ChestWindow.hint("Hold Shift", "1,000 at a time")),
                 click -> change.accept(values.withMaxBlocks(number(values.maxBlocks) + step(click, 10_000, 1_000))));
-        put(player, window, 13, ChestWindow.named(values.debug ? Material.LIME_DYE : Material.GRAY_DYE, Component.text("Debug", Chat.CHANGE),
-                        onOff(values.debug), Component.text("Shows build progress in your chat")),
+        put(player, window, 13, item(values.debug ? Material.LIME_DYE : Material.GRAY_DYE, Component.text("Debug", Chat.CHANGE),
+                        "Shows build progress in your chat", List.of(value(onOff(values.debug))),
+                        ChestWindow.hint("Left click", values.debug ? "turn off" : "turn on")),
                 click -> change.accept(values.withDebug(!values.debug)));
-        put(player, window, 14, ChestWindow.named(Material.PAINTING, Component.text("Settings screen", Chat.CHANGE),
-                        Component.text(values.chest ? "Chest" : "Window", NamedTextColor.WHITE), Component.text("The window lets you type numbers")),
+        put(player, window, 14, item(Material.PAINTING, Component.text("Settings screen", Chat.CHANGE), "The window lets you type numbers",
+                        List.of(option("Chest", values.chest), option("Window", !values.chest)), ChestWindow.hint("Left click", "switch")),
                 click -> change.accept(values.withChest(!values.chest)));
         boolean signedIn = status.chatGptProblem == null;
-        put(player, window, 15, ChestWindow.named(Material.ENDER_EYE, Component.text("Connections", Chat.INFO),
-                Stream.concat(Stream.of(status("Gemini", status.geminiProblem, KEY_ADDED), status("ChatGPT", status.chatGptProblem, SIGNED_IN),
-                        Component.text("Click to test them, without using tokens")), notes.stream()).toArray(Component[]::new)),
+        List<Component> connections = new ArrayList<>(connections(status));
+        if (!notes.isEmpty()) {
+            connections.add(Component.empty());
+            connections.addAll(notes);
+        }
+        put(player, window, 15, item(Material.ENDER_EYE, Component.text("Connections", Chat.INFO), "The services you can use",
+                        connections, ChestWindow.hint("Left click", "test them, uses no tokens")),
                 click -> {
                     // Changes made while it runs would be lost when the results open it again.
                     player.closeInventory();
                     test(player, values);
                 });
-        put(player, window, 16, ChestWindow.named(signedIn ? Material.RED_DYE : Material.ENDER_PEARL,
-                        signedIn ? Component.text("Sign out of ChatGPT", Chat.STOP) : Component.text("Sign in to ChatGPT", Chat.GO),
-                        Component.text("Closes this without saving")),
+        put(player, window, 16, item(signedIn ? Material.RED_DYE : Material.ENDER_PEARL,
+                        signedIn ? Chat.text("Sign out of ChatGPT", Chat.STOP) : Chat.text("Sign in to ChatGPT", Chat.GO),
+                        "Closes this without saving", List.of(), ChestWindow.hint("Left click", signedIn ? "sign out" : "sign in")),
                 click -> {
                     player.closeInventory();
                     (signedIn ? signOut : signIn).accept(player);
                 });
-        put(player, window, 30, ChestWindow.named(Material.BOOK, Component.text("Today", Chat.INFO),
-                Stream.concat(status.today.lines(), Stream.of("Objects: " + status.objects, "Reference folders: " + status.references))
-                        .map(Component::text).toArray(Component[]::new)), null);
-        put(player, window, 31, ChestWindow.named(Material.EMERALD, Component.text("Save", Chat.GO),
-                Component.text("Applies to the next build"), Component.text("Closing the chest changes nothing")), click -> {
+        List<Component> usage = new ArrayList<>(status.today.lines().<Component>map(line -> Component.text(line, NamedTextColor.WHITE)).toList());
+        usage.add(Component.empty());
+        usage.add(ChestWindow.value("Objects", Component.text(status.objects, Chat.GO)));
+        usage.add(ChestWindow.value("Reference folders", Component.text(status.references, Chat.GO)));
+        put(player, window, 30, item(Material.BOOK, Component.text("Usage", Chat.INFO), "What the AI used, and your own files", usage), null);
+        put(player, window, 31, item(Material.EMERALD, Component.text("Save", Chat.GO), "Applies to the next build", List.of(),
+                ChestWindow.hint("Left click", "save and close")), click -> {
             player.closeInventory();
             save(player, values);
         });
-        put(player, window, 32, ChestWindow.named(Material.BARRIER, Component.text("Close", Chat.STOP)), click -> player.closeInventory());
+        put(player, window, 32, item(Material.BARRIER, Component.text("Close", Chat.STOP), "Changes nothing", List.of(),
+                ChestWindow.hint("Left click", "close without saving")), click -> player.closeInventory());
     }
 
     private void pickModelInChest(Player player, Values values) {
@@ -227,12 +236,36 @@ final class SettingsWindow {
         for (int i = 0; i < choices.size(); i++) {
             String model = choices.get(i);
             boolean chosen = model.equals(values.model);
-            put(player, window, i, ChestWindow.named(chosen ? Material.LIME_DYE : Models.isChatGpt(model) ? Material.ENDER_PEARL : Material.AMETHYST_SHARD,
-                            Component.text(model, chosen ? Chat.GO : NamedTextColor.WHITE), Component.text(provider(model))),
-                    click -> show(player, values.withModel(model), List.of()));
+            ItemStack item = item(Models.isChatGpt(model) ? Material.ENDER_PEARL : Material.AMETHYST_SHARD,
+                    Chat.model(model, chosen ? Chat.GO : NamedTextColor.WHITE), provider(model), List.of(),
+                    chosen ? Component.text("✔ Already selected", Chat.GO) : ChestWindow.hint("Left click", "select"));
+            item.editMeta(meta -> meta.setEnchantmentGlintOverride(chosen));
+            put(player, window, i, item, chosen ? null : click -> show(player, values.withModel(model), List.of()));
         }
-        put(player, window, 5 * ROW, ChestWindow.named(Material.ARROW, Component.text("Back")), click -> show(player, values, List.of()));
+        put(player, window, 5 * ROW, item(Material.ARROW, Component.text("Back"), "Keeps the model you had", List.of(),
+                ChestWindow.hint("Left click", "go back")), click -> show(player, values, List.of()));
         window.open(player);
+    }
+
+    /** Leaves out the gap around what isn't there. */
+    private static ItemStack item(Material material, Component name, String description, List<Component> values, Component... hints) {
+        List<Component> lines = new ArrayList<>(List.of(Chat.text(description, NamedTextColor.GRAY)));
+        for (List<Component> part : List.of(values, List.of(hints))) {
+            if (!part.isEmpty()) {
+                lines.add(Component.empty());
+                lines.addAll(part);
+            }
+        }
+        return ChestWindow.named(material, name, lines.toArray(Component[]::new));
+    }
+
+    private static Component value(Component value) {
+        return ChestWindow.value("Value", value);
+    }
+
+    /** One line of a list that shows every choice, with the chosen one lit up. */
+    private static Component option(String name, boolean chosen) {
+        return chosen ? Component.text("● " + name, Chat.GO) : Component.text("○ " + name, NamedTextColor.DARK_GRAY);
     }
 
     /** They may have lost the permission since the window opened. */
@@ -266,8 +299,8 @@ final class SettingsWindow {
     }
 
     /** {@code click} gets what is filled in now. {@code shown} has what the window can't send back, such as the model. */
-    private ActionButton button(String label, TextColor colour, String about, Player player, Values shown, Consumer<Values> click) {
-        return ActionButton.builder(Component.text(label, colour)).tooltip(Component.text(about)).width(240).action(DialogAction.customClick(
+    private ActionButton button(Component label, String about, Player player, Values shown, Consumer<Values> click) {
+        return ActionButton.builder(label).tooltip(Chat.text(about, NamedTextColor.WHITE)).width(260).action(DialogAction.customClick(
                 (answer, who) -> onMainThread(player, () -> {
                     if (allowed(player)) {
                         click.accept(read(answer, shown));
@@ -337,12 +370,13 @@ final class SettingsWindow {
     private void test(Player player, Values values) {
         Chat.info(player, "Testing the connections.");
         Thread.startVirtualThread(() -> {
-            List<Component> results = List.of(result("Gemini", gemini), result("ChatGPT", chatGpt));
+            List<Component> results = new ArrayList<>(result("Gemini", gemini));
+            results.addAll(result("ChatGPT", chatGpt));
             onMainThread(player, () -> show(player, values, results));
         });
     }
 
-    private Component result(String name, Provider provider) {
+    private List<Component> result(String name, Provider provider) {
         String problem;
         try {
             provider.test();
@@ -357,13 +391,26 @@ final class SettingsWindow {
             problem = "Something broke in the plugin. Details are in the console.";
         }
         plugin.getLogger().info("Tested " + name + ": " + (problem == null ? "it works" : problem));
-        return problem == null ? Component.text("✔ " + name + " works", Chat.GO)
-                : Component.text("✖ " + name + ": " + problem, Chat.STOP);
+        return problem == null ? List.of(Chat.text("✔ " + name + " works", Chat.GO))
+                : explained(Chat.text("✖ " + name + " doesn't work", Chat.STOP), problem);
     }
 
-    private static TextComponent status(String name, String problem, String ready) {
-        return Component.text().append(Component.text(name + "  ", NamedTextColor.WHITE))
-                .append(problem == null ? Component.text(ready, Chat.GO) : Component.text(problem, NamedTextColor.GRAY)).build();
+    private static List<Component> connections(Status status) {
+        List<Component> lines = new ArrayList<>(connection(false, status.geminiProblem, KEY_ADDED));
+        lines.addAll(connection(true, status.chatGptProblem, SIGNED_IN));
+        return lines;
+    }
+
+    private static List<Component> connection(boolean chatGpt, String problem, String ready) {
+        var line = Component.text().append(Chat.provider(chatGpt)).append(Component.text(": ", NamedTextColor.WHITE));
+        return problem == null ? List.of(line.append(Component.text(ready, Chat.GO)).build())
+                : explained(line.append(Component.text("Not connected", Chat.STOP)).build(), problem);
+    }
+
+    /** In short lines, because the text of an item isn't wrapped and would run off the screen. */
+    private static List<Component> explained(Component title, String problem) {
+        return Stream.concat(Stream.of(title), problem.replaceAll("(.{1,45})(?:\\s+|$)", "$1\n").lines()
+                .map(line -> Chat.text(line, NamedTextColor.GRAY))).toList();
     }
 
     private static String problem(Provider provider) {

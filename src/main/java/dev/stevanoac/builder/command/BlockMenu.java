@@ -21,7 +21,6 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
-import java.util.stream.Stream;
 
 /** The chest window for choosing other blocks where the AI's own couldn't be used. */
 final class BlockMenu {
@@ -59,8 +58,9 @@ final class BlockMenu {
         String json = build.design().json();
         ChestWindow window = new ChestWindow((shown.size() + ROW - 1) / ROW * ROW, Component.text("Replaced blocks"), null);
         for (Blueprint.Replacement one : shown) {
-            window.put(shown.indexOf(one), item(one.used(), "instead of " + one.wanted(),
-                            one.count() == 1 ? "1 block" : one.count() + " blocks", "Click to change"),
+            window.put(shown.indexOf(one), item(one.used(), Component.text("Used instead of " + one.wanted()), Component.empty(),
+                            ChestWindow.value("Blocks", Component.text(one.count(), Chat.GO)), Component.empty(),
+                            ChestWindow.hint("Left click", "pick another")),
                     click -> choose(player, json, one.wanted(), names.suggest(one.wanted(), MOST)));
         }
         window.open(player);
@@ -77,12 +77,13 @@ final class BlockMenu {
         });
         for (int i = 0; i < blocks.size(); i++) {
             String block = blocks.get(i);
-            window.put(i, item(block), click -> pick(player, json, wanted, block));
+            window.put(i, item(block, ChestWindow.hint("Left click", "use this block")), click -> pick(player, json, wanted, block));
         }
         window.put(MOST, ChestWindow.named(Material.ARROW, Component.text("Back")), click -> open(player));
         window.put(MOST + 4, ChestWindow.named(Material.CHEST, Component.text("Your own blocks"),
                 Component.text("Click one in your inventory below to use it")), null);
-        window.put(MOST + 8, ChestWindow.named(Material.NAME_TAG, Component.text("Search"), Component.text("Find a block by name")),
+        window.put(MOST + 8, ChestWindow.named(Material.NAME_TAG, Component.text("Search"), Component.text("Find a block by name"),
+                        Component.empty(), ChestWindow.hint("Left click", "type a name")),
                 click -> search(player, json, wanted, window));
         window.open(player);
     }
@@ -127,10 +128,10 @@ final class BlockMenu {
         }
     }
 
-    private static ItemStack item(String block, String... about) {
+    private static ItemStack item(String block, Component... about) {
         // Some blocks, such as wall torches, have no item of their own.
         Material material = Bukkit.createBlockData(block).getPlacementMaterial();
         ItemStack item = new ItemStack(material.isItem() && !material.isAir() ? material : Material.PAPER);
-        return ChestWindow.about(item, Stream.of(about).map(Component::text).toArray(Component[]::new));
+        return ChestWindow.about(item, about);
     }
 }

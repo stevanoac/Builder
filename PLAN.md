@@ -71,6 +71,7 @@ Each phase ends in something that works and is pushed to GitHub.
 | 5.2. Missing blocks | Wrong block names fixed or replaced, and a menu to swap the replacements, without the AI | A design that uses `chain` or a made-up block still gets built |
 | 5.3. Settings | A settings window with connections, model, limits and debug | Done |
 | 5.3.1. Colours and live progress | Progress above the hotbar with more detail, a colour for each kind of action, a list of models, settings as a chest | Cancel no longer looks like every other button |
+| 5.3.2. Clearer menus | Space between chat messages, the same layout for every menu item, both services in their own colours | Every menu item reads the same way |
 | 5.4. Your builds | Outline before placing, history window, redo, building again elsewhere | A past build can be placed again without the AI |
 | 6. Release (v1.0) | Claude, README, setup steps | Someone else could install it |
 

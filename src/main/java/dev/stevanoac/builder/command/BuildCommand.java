@@ -339,8 +339,7 @@ public final class BuildCommand {
         jobs.put(id, job);
         lastRequest.put(id, (who, other) -> design(who, other, idea, target, feedback, true));
         Chat.designing(player, target == null ? "Designing with " : "Improving \"" + target.design().blueprint().name() + "\" with ", model,
-                (Models.isChatGpt(model) ? ", using your ChatGPT plan" : "")
-                + (idea.reference() == null ? "" : ", in the style of \"" + idea.reference() + "\"") + ". This can take a few minutes.");
+                (idea.reference() == null ? "" : ", in the style of \"" + idea.reference() + "\"") + ". This can take a few minutes.");
         report(id, player.getName() + " asked " + model + (target == null ? " for: " + idea.description()
                 : " to improve \"" + target.design().blueprint().name() + "\": " + (feedback.isEmpty() ? "find mistakes" : feedback))
                 + (idea.reference() == null ? "" : ", with references from " + idea.reference()));

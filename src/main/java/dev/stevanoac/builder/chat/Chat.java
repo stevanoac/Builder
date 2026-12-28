@@ -1,5 +1,6 @@
 package dev.stevanoac.builder.chat;
 
+import dev.stevanoac.builder.ai.Models;
 import dev.stevanoac.builder.ai.Progress;
 import dev.stevanoac.builder.design.Blueprint;
 import dev.stevanoac.builder.design.SavedObject;
@@ -9,6 +10,7 @@ import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.TextDecoration;
+import net.kyori.adventure.text.minimessage.MiniMessage;
 
 import java.net.URI;
 import java.util.List;
@@ -29,7 +31,27 @@ public final class Chat {
     /** Asks the AI. */
     public static final TextColor AI = TextColor.color(0xC792FF);
 
+    // The services keep the colours of their own logos.
+    private static final Component GEMINI = MiniMessage.miniMessage().deserialize("<gradient:#4285F4:#EA4335:#FBBC04:#34A853>Gemini</gradient>");
+    private static final Component CHAT_GPT = Component.text("ChatGPT", TextColor.color(0x10A37F));
+
     private Chat() {
+    }
+
+    public static Component provider(boolean chatGpt) {
+        return (chatGpt ? CHAT_GPT : GEMINI).decorate(TextDecoration.BOLD);
+    }
+
+    /** The model with its service in front. */
+    public static Component model(String model, TextColor colour) {
+        return Component.text().append(provider(Models.isChatGpt(model))).append(Component.text(" " + model, colour)).build();
+    }
+
+    /** Text in which the services have their own colours. */
+    public static Component text(String text, TextColor colour) {
+        return Component.text(text, colour)
+                .replaceText(replace -> replace.matchLiteral("Gemini").replacement(GEMINI))
+                .replaceText(replace -> replace.matchLiteral("ChatGPT").replacement(CHAT_GPT));
     }
 
     public static void info(Audience to, String message) {
@@ -61,20 +83,22 @@ public final class Chat {
                 .append(Component.text(step.label, colour));
         if (!detail.isEmpty()) {
             // Longer lines run off small screens.
-            line.append(Component.text("  " + (detail.length() > 40 ? detail.substring(0, 39).strip() + "…" : detail), NamedTextColor.WHITE));
+            line.append(Component.text(": " + (detail.length() > 40 ? detail.substring(0, 39).strip() + "…" : detail), NamedTextColor.WHITE));
         }
-        to.sendActionBar(line.append(Component.text("  |  ", NamedTextColor.DARK_GRAY))
+        to.sendActionBar(line.append(Component.text(" | ", NamedTextColor.DARK_GRAY))
                 .append(Component.text(model, NamedTextColor.GRAY))
-                .append(Component.text("  |  ", NamedTextColor.DARK_GRAY))
+                .append(Component.text(" | ", NamedTextColor.DARK_GRAY))
                 .append(Component.text("%d:%02d".formatted(seconds / 60, seconds % 60), CHANGE)));
     }
 
     public static void designing(Audience to, String before, String model, String after) {
+        to.sendMessage(Component.empty());
         to.sendMessage(Component.text()
                 .append(Component.text("● ", AI))
                 .append(Component.text(before, NamedTextColor.WHITE))
-                .append(Component.text(model, AI))
-                .append(Component.text(after + "  ", NamedTextColor.WHITE))
+                .append(model(model, AI))
+                .append(Component.text(after, NamedTextColor.WHITE))
+                .appendNewline()
                 .append(button("Cancel", STOP, ClickEvent.runCommand("/build cancel"), "Stop designing this")));
     }
 
@@ -83,7 +107,7 @@ public final class Chat {
         var line = Component.text().append(button("Build it at " + limit, GO, ClickEvent.runCommand("/build --fit"),
                 "The AI scales it down to fit"));
         if (raise > 0) {
-            line.append(Component.text("  ")).append(button("Raise the limit to " + raise, CHANGE, ClickEvent.runCommand("/build --raise"),
+            line.append(Component.space()).append(button("Raise the limit to " + raise, CHANGE, ClickEvent.runCommand("/build --raise"),
                     "Changes the largest build for everyone, then designs this one.\n"
                             + "Big builds can also reach the most blocks allowed. Both are in /builder settings."));
         }
@@ -91,17 +115,19 @@ public final class Chat {
     }
 
     public static void built(Audience to, String name, boolean maySave) {
+        to.sendMessage(Component.empty());
         var line = Component.text()
                 .append(Component.text("✔ ", GO))
                 .append(Component.text("Built \"", NamedTextColor.WHITE))
                 .append(Component.text(name, GO))
-                .append(Component.text("\"  ", NamedTextColor.WHITE))
+                .append(Component.text("\"", NamedTextColor.WHITE))
+                .appendNewline()
                 .append(button("Undo", STOP, ClickEvent.runCommand("/build undo"), "Remove your last build"))
-                .append(Component.text("  "))
+                .append(Component.space())
                 .append(button("Improve", AI, ClickEvent.runCommand("/build improve"), "The AI looks at the build and fixes mistakes.\n"
                         + "To ask for something, type /build improve <what to change>"));
         if (maySave) {
-            line.append(Component.text("  ")).append(button("Save", GO, ClickEvent.suggestCommand("/build save "),
+            line.append(Component.space()).append(button("Save", GO, ClickEvent.suggestCommand("/build save "),
                     "Keep it as an object for later builds"));
         }
         to.sendMessage(line);
@@ -113,12 +139,13 @@ public final class Chat {
             info(to, "Some blocks don't exist or aren't allowed, so I used others:");
             for (Blueprint.Replacement one : replacements.subList(0, Math.min(10, replacements.size()))) {
                 to.sendMessage(Component.text()
-                        .append(Component.text("  " + one.wanted(), STOP))
+                        .append(Component.text("- ", NamedTextColor.DARK_GRAY))
+                        .append(Component.text(one.wanted(), STOP))
                         .append(Component.text(" → ", NamedTextColor.DARK_GRAY))
                         .append(Component.text(one.used(), GO)));
             }
             if (replacements.size() > 10) {
-                to.sendMessage(Component.text("  and " + (replacements.size() - 10) + " more", NamedTextColor.GRAY));
+                to.sendMessage(Component.text("and " + (replacements.size() - 10) + " more", NamedTextColor.GRAY));
             }
         }
         to.sendMessage(button("Change blocks", CHANGE, ClickEvent.runCommand("/build --blocks"),
@@ -135,10 +162,11 @@ public final class Chat {
         to.sendMessage(Component.empty());
         to.sendMessage(Component.text()
                 .append(Component.text("Builder", INFO, TextDecoration.BOLD))
-                .append(Component.text("  " + currentModel, AI)));
+                .append(Component.text(" » ", NamedTextColor.DARK_GRAY))
+                .append(model(currentModel, AI)));
         heading(to, "Build", AI);
         command(to, "/build <description>", AI, "Design and place a build", ClickEvent.suggestCommand("/build "));
-        command(to, "/build --ref <folder> <description>", AI, "Follow the style of your references", ClickEvent.suggestCommand("/build --ref "));
+        command(to, "/build --ref <folder> <description>", AI, "Copy a style", ClickEvent.suggestCommand("/build --ref "));
         command(to, "/build improve <what to change>", AI, "Fix or change your last build", ClickEvent.suggestCommand("/build improve "));
         command(to, "/build cancel", STOP, "Stop the design being made", ClickEvent.runCommand("/build cancel"));
         heading(to, "Your last build", CHANGE);
@@ -146,20 +174,17 @@ public final class Chat {
         command(to, "/build undo", STOP, "Remove it", ClickEvent.runCommand("/build undo"));
         command(to, "/build save <name>", GO, "Keep it as an object", ClickEvent.suggestCommand("/build save "));
         heading(to, "Setup", INFO);
-        command(to, "/builder settings", CHANGE, "Connections, model and limits", ClickEvent.runCommand("/builder settings"));
-        command(to, "/builder model <name>", CHANGE, "Switch model", ClickEvent.suggestCommand("/builder model "));
-        command(to, "/builder debug", CHANGE, "Toggle build progress messages", ClickEvent.runCommand("/builder debug"));
-        command(to, "/builder models", INFO, "List models", ClickEvent.runCommand("/builder models"));
+        command(to, "/builder settings", CHANGE, "Model, limits, debug and connections", ClickEvent.runCommand("/builder settings"));
         command(to, "/builder objects", INFO, "List your own objects", ClickEvent.runCommand("/builder objects"));
         command(to, "/builder describe", AI, "Let the AI describe your objects", ClickEvent.runCommand("/builder describe"));
         command(to, "/builder login", GO, "Use your ChatGPT plan", ClickEvent.runCommand("/builder login"));
+        to.sendMessage(Component.empty());
         String example = "/build a small stone watchtower";
         to.sendMessage(Component.text()
                 .append(Component.text("Try ", NamedTextColor.GRAY))
                 .append(Component.text(example, AI)
                         .clickEvent(ClickEvent.suggestCommand(example))
                         .hoverEvent(Component.text("Click to put this in your chat box"))));
-        to.sendMessage(Component.empty());
     }
 
     public static void models(Audience to, List<String> models, String current) {
@@ -172,10 +197,10 @@ public final class Chat {
             boolean active = model.equalsIgnoreCase(current);
             to.sendMessage(Component.text()
                     .append(Component.text(active ? "● " : "○ ", active ? GO : NamedTextColor.DARK_GRAY))
-                    .append(Component.text(model, active ? NamedTextColor.WHITE : NamedTextColor.GRAY))
-                    .append(Component.text(active ? "  current" : "", GO))
+                    .append(model(model, active ? GO : NamedTextColor.WHITE))
+                    .append(Component.text(active ? " (selected)" : "", NamedTextColor.GRAY))
                     .clickEvent(ClickEvent.runCommand("/builder model " + model))
-                    .hoverEvent(Component.text("Use this model")));
+                    .hoverEvent(Component.text(active ? "Already selected" : "Click to select")));
         }
         to.sendMessage(Component.empty());
     }
@@ -188,7 +213,8 @@ public final class Chat {
         }
         objects.forEach((name, object) -> to.sendMessage(Component.text()
                 .append(Component.text(name, INFO))
-                .append(Component.text("  " + (object.description().isEmpty() ? object.summary() : object.description()), NamedTextColor.GRAY))
+                .append(Component.text(" » ", NamedTextColor.DARK_GRAY))
+                .append(Component.text(object.description().isEmpty() ? object.summary() : object.description(), NamedTextColor.GRAY))
                 .clickEvent(ClickEvent.suggestCommand("/build a small scene with my " + name))
                 .hoverEvent(Component.text(object.summary() + "\nClick to use it in a build"))));
         to.sendMessage(Component.empty());
@@ -201,7 +227,7 @@ public final class Chat {
         }
         to.sendMessage(Component.text("Try the same build with:", NamedTextColor.GRAY));
         for (String model : models) {
-            to.sendMessage(button(model, AI, ClickEvent.runCommand("/build retry " + model), "Build it with this model"));
+            to.sendMessage(button(model(model, AI), AI, ClickEvent.runCommand("/build retry " + model), "Build it with this model"));
         }
     }
 
@@ -228,15 +254,21 @@ public final class Chat {
     private static void line(Audience to, String symbol, TextColor symbolColor, String message, TextColor color) {
         to.sendMessage(Component.text()
                 .append(Component.text(symbol, symbolColor))
-                .append(Component.text(message, color)));
+                .append(text(message, color)));
     }
 
     private static void heading(Audience to, String text, TextColor colour) {
+        to.sendMessage(Component.empty());
         to.sendMessage(Component.text(text, colour, TextDecoration.BOLD));
     }
 
     private static Component button(String label, TextColor colour, ClickEvent<?> click, String hover) {
-        return Component.text("[" + label + "]", colour).clickEvent(click).hoverEvent(Component.text(hover, colour));
+        return button(text(label, colour), colour, click, hover);
+    }
+
+    private static Component button(Component label, TextColor colour, ClickEvent<?> click, String hover) {
+        return Component.text().color(colour).append(Component.text("[")).append(label).append(Component.text("]"))
+                .clickEvent(click).hoverEvent(text(hover, colour)).build();
     }
 
     private static void command(Audience to, String syntax, TextColor colour, String description, ClickEvent<?> click) {
@@ -245,7 +277,8 @@ public final class Chat {
         to.sendMessage(Component.text()
                 .append(Component.text(fixed, colour))
                 .append(Component.text(syntax.substring(fixed.length()), NamedTextColor.WHITE))
-                .append(Component.text("  " + description, NamedTextColor.GRAY))
+                .append(Component.text(" » ", NamedTextColor.DARK_GRAY))
+                .append(text(description, NamedTextColor.GRAY))
                 .clickEvent(click)
                 .hoverEvent(Component.text(click.action() == ClickEvent.Action.RUN_COMMAND
                         ? "Click to run" : "Click to type it", colour)));
