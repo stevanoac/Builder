@@ -67,6 +67,7 @@ Each phase ends in something that works and is pushed to GitHub.
 | 4c. Object descriptions | The AI looks at each object once and saves a description you can edit | Done |
 | 5. Working with builds | Saving as `.schem`, undo that survives restarts, improving builds from before a restart | Done |
 | 5.1. Fail early | Problems caught before or during the design, clear reasons, `/build cancel`, progress bar, usage totals | An oversized request is stopped before anything is sent |
+| 5.1.1. Sign-in fix | A clear message when `chatgpt.json` belongs to another Windows account | ChatGPT works again after the PC reset |
 | 5.2. Missing blocks | Wrong block names fixed or replaced, and a menu to swap the replacements, without the AI | A design that uses `chain` or a made-up block still gets built |
 | 5.3. Settings | A settings window with connections, model, limits and debug | Every setting in it can be changed without opening a file |
 | 5.4. Your builds | Outline before placing, history window, redo, building again elsewhere | A past build can be placed again without the AI |

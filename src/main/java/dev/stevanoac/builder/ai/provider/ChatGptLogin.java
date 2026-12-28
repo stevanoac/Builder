@@ -19,6 +19,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -444,6 +445,13 @@ public final class ChatGptLogin implements Tokens {
             restrict(temp);
             Files.writeString(temp, GSON.toJson(next));
             Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AccessDeniedException e) {
+            // The file is locked to the account that made it, so a new account can't replace it.
+            if (Files.exists(file) && !Files.isReadable(file)) {
+                throw new IOException(file.getFileName() + " belongs to another account on this PC, so it can't be opened or replaced. "
+                        + "Unlock or delete plugins/Builder/" + file.getFileName() + " as administrator, then try again.", e);
+            }
+            throw e;
         } finally {
             Files.deleteIfExists(temp);
         }

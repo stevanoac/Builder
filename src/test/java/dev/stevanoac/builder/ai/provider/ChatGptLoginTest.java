@@ -23,6 +23,9 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -32,6 +35,7 @@ import java.security.interfaces.RSAPublicKey;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
@@ -40,6 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 @Timeout(10)
 class ChatGptLoginTest {
@@ -257,6 +262,27 @@ class ChatGptLoginTest {
         assertTrue(assertThrows(UnavailableException.class, login::accessToken).retry);
         assertTrue(login.signedIn());
         assertEquals("refresh-1", saved().get("refreshToken").getAsString());
+    }
+
+    @Test
+    void saysWhenTheFileBelongsToAnotherAccount() throws Exception {
+        Files.writeString(file(), "{}");
+        AclFileAttributeView folder = Files.getFileAttributeView(file().getParent(), AclFileAttributeView.class);
+        assumeTrue(folder != null, "Only Windows locks files this way.");
+        AclFileAttributeView locked = Files.getFileAttributeView(file(), AclFileAttributeView.class);
+        List<AclEntry> before = folder.getAcl();
+        EnumSet<AclEntryPermission> noDeleting = EnumSet.allOf(AclEntryPermission.class);
+        noDeleting.remove(AclEntryPermission.DELETE_CHILD);
+        folder.setAcl(List.of(AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(folder.getOwner())
+                .setPermissions(noDeleting).build()));
+        locked.setAcl(List.of());
+        try {
+            IOException e = assertThrows(IOException.class, () -> new ChatGptLogin(file()).start());
+            assertTrue(e.getMessage().contains("belongs to another account"), e.toString());
+        } finally {
+            folder.setAcl(before);
+            locked.setAcl(before);
+        }
     }
 
     @Test
