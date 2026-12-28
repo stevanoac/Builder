@@ -31,6 +31,15 @@ class UsageTest {
     }
 
     @Test
+    void listsTodaysTotals() {
+        assertEquals("Nothing used today.", usage().today(DAY));
+        usage().add("gemini-3.8-flash", 1500, DAY);
+        usage().add("gpt", 7, DAY);
+        assertEquals("Today with gemini-3.8-flash: 1 request, 1,500 tokens.\nToday with gpt: 1 request, 7 tokens.", usage().today(DAY));
+        assertEquals("Nothing used today.", usage().today(DAY.plusDays(1)));
+    }
+
+    @Test
     void aBrokenFileStartsOver() throws IOException {
         Files.writeString(folder.resolve("usage.yml"), "date: \"oops");
         assertEquals("Today with gpt: 1 request, 7 tokens.", usage().add("gpt", 7, DAY));

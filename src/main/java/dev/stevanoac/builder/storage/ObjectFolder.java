@@ -40,13 +40,20 @@ public final class ObjectFolder {
         this.descriptions = descriptions;
     }
 
+    /** How many files there are, without checking whether they can be used. */
+    public int count() {
+        return files().length;
+    }
+
+    private File[] files() {
+        File[] files = folder.listFiles((dir, name) -> name.toLowerCase(Locale.ROOT).matches(".+\\.schem(atic)?"));
+        return files == null ? new File[0] : files;
+    }
+
     /** Reads every file. Slow, so never call it on the main thread. Files that can't be used are explained to {@code problem}. */
     public Map<String, SavedObject> load(int maxSize, Consumer<String> problem) {
         Map<String, SavedObject> objects = new TreeMap<>();
-        File[] files = folder.listFiles((dir, name) -> name.toLowerCase(Locale.ROOT).matches(".+\\.schem(atic)?"));
-        if (files == null) {
-            return objects;
-        }
+        File[] files = files();
         Arrays.sort(files);
         if (files.length > MAX_FILES) {
             problem.accept("Only the first " + MAX_FILES + " objects are used. There are " + files.length + " in the folder.");

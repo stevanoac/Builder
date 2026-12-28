@@ -55,6 +55,20 @@ class GeminiTest {
     private final Designer designer = new Designer(new Duration[0]);
     private volatile String requestBody;
 
+    @Test
+    void testsTheKeyWithoutADesign() throws Exception {
+        gemini(200, "{\"models\":[]}", false, Duration.ofSeconds(5), Duration.ofSeconds(5)).test();
+        BuildException e = assertThrows(BuildException.class, () -> gemini(400, "[{\"error\":{\"details\":[{\"reason\":\"API_KEY_INVALID\"}]}}]",
+                false, Duration.ofSeconds(5), Duration.ofSeconds(5)).test());
+        assertEquals("Gemini rejected your API key. Check keys.yml.", e.getMessage());
+    }
+
+    @Test
+    void neverRepeatsTheKey() throws Exception {
+        String message = error(403, "{\"error\":{\"message\":\"Permission denied: Consumer 'api_key:AIzaSecret-1' has been suspended. AIzaSecret-1\"}}");
+        assertTrue(message.contains("has been suspended") && !message.contains("Secret"), message);
+    }
+
     @AfterEach
     void cleanUp() throws Exception {
         release.countDown();

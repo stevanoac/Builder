@@ -63,7 +63,7 @@ public final class Builder extends JavaPlugin {
                 .registerAdapter(ModelName.class, new ModelName.Adapter(models::all))
                 .registerAdapter(ReferenceName.class, new ReferenceName.Adapter(references))
                 .register(build,
-                        new BuilderCommand(this, models, designer, objects, descriptions, login, chatGpt, usage, debugging));
+                        new BuilderCommand(this, models, designer, objects, descriptions, references, login, gemini, chatGpt, usage, debugging));
 
         if (login.signedIn()) {
             Thread.startVirtualThread(() -> {

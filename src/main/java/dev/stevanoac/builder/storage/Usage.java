@@ -1,6 +1,7 @@
 package dev.stevanoac.builder.storage;
 
 import dev.stevanoac.builder.error.BuildException;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
@@ -9,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.Locale;
+import java.util.stream.Collectors;
 
 /** Today's requests and tokens for each model, kept in usage.yml so a restart doesn't reset them. */
 public final class Usage {
@@ -22,6 +24,30 @@ public final class Usage {
     /** Counts a request and returns the model's total for today. Writes to disk, so call it in the background. */
     public String add(String model, long tokens) {
         return add(model, tokens, LocalDate.now());
+    }
+
+    /** Every model's total for today. Reads from disk, so call it in the background. */
+    public String today() {
+        return today(LocalDate.now());
+    }
+
+    synchronized String today(LocalDate day) {
+        try {
+            YamlConfiguration yaml = YamlFile.read(file);
+            ConfigurationSection tokens = yaml.getConfigurationSection("tokens");
+            if (!day.toString().equals(yaml.getString("date")) || tokens == null) {
+                return "Nothing used today.";
+            }
+            return tokens.getKeys(false).stream().map(model -> total(model, yaml.getLong("requests\0" + model), tokens.getLong(model)))
+                    .collect(Collectors.joining("\n"));
+        } catch (BuildException e) {
+            return e.getMessage();
+        }
+    }
+
+    private static String total(String model, long requests, long tokens) {
+        return String.format(Locale.US, "Today with %s: %d %s, %,d tokens.", model, requests,
+                requests == 1 ? "request" : "requests", tokens);
     }
 
     synchronized String add(String model, long tokens, LocalDate day) {
@@ -49,7 +75,6 @@ public final class Usage {
         } catch (IOException e) {
             problem = " Couldn't save this total: " + YamlFile.reason(e);
         }
-        return String.format(Locale.US, "Today with %s: %d %s, %,d tokens.", model, requests,
-                requests == 1 ? "request" : "requests", total) + problem;
+        return total(model, requests, total) + problem;
     }
 }

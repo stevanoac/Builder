@@ -86,6 +86,12 @@ public final class ChatGpt implements Provider {
     }
 
     @Override
+    public void test() throws BuildException, IOException, InterruptedException {
+        ready();
+        fetchModels();
+    }
+
+    @Override
     public String design(ModelRequest request, Progress log) throws BuildException, InterruptedException {
         try {
             String token = tokens.accessToken();

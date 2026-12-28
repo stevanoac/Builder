@@ -86,7 +86,7 @@ public final class BuildCommand {
 
     private static final int GAP = 3;
     /** The highest max-size allowed. */
-    private static final int LARGEST = 256;
+    static final int LARGEST = 256;
 
     /** A request that was stopped because it needs {@code size} blocks along a side. */
     private record Oversized(String model, Idea idea, Placed target, String feedback, int size) {}
@@ -202,7 +202,12 @@ public final class BuildCommand {
             return;
         }
         if (build.size() > maxSize()) {
-            plugin.getConfig().set("max-size", build.size());
+            try {
+                models.editable().set("max-size", build.size());
+            } catch (BuildException e) {
+                Chat.error(player, e.getMessage());
+                return;
+            }
             plugin.saveConfig();
             plugin.getLogger().info(player.getName() + " raised max-size to " + build.size());
             Chat.success(player, "The limit is now " + build.size() + " blocks for every build.");

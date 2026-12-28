@@ -10,6 +10,7 @@ import dev.stevanoac.builder.ai.request.ModelRequest;
 import dev.stevanoac.builder.error.BuildException;
 import dev.stevanoac.builder.error.UnavailableException;
 
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.util.Base64;
@@ -56,17 +57,25 @@ public final class Gemini implements Provider {
     }
 
     @Override
-    public String design(ModelRequest request, Progress log) throws BuildException, InterruptedException {
-        String apiKey = apiKey();
-        HttpRequest.Builder post = HttpRequest.newBuilder(endpoint)
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body(request)));
+    public void test() throws BuildException, IOException, InterruptedException {
+        stream.get("Gemini", authorized(HttpRequest.newBuilder(endpoint.resolve("models?pageSize=1")), apiKey()), Gemini::explainError);
+    }
+
+    private static HttpRequest.Builder authorized(HttpRequest.Builder request, String apiKey) throws BuildException {
         try {
-            post.header("x-goog-api-key", apiKey.strip());
+            return request.header("x-goog-api-key", apiKey.strip());
         } catch (IllegalArgumentException e) {
             // The exception's own message would repeat the key.
             throw new BuildException("Your Gemini API key has characters that aren't allowed. Check keys.yml.");
         }
+    }
+
+    @Override
+    public String design(ModelRequest request, Progress log) throws BuildException, InterruptedException {
+        String apiKey = apiKey();
+        HttpRequest.Builder post = authorized(HttpRequest.newBuilder(endpoint)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body(request))), apiKey);
 
         ModelStream.Draft draft = new ModelStream.Draft("Gemini", request, log);
         Set<Integer> thoughts = new HashSet<>();
@@ -89,7 +98,7 @@ public final class Gemini implements Provider {
                 case "error" -> {
                     JsonObject error = event.getAsJsonObject("error");
                     throw explainStreamError(error.has("code") ? error.get("code").getAsString() : "",
-                            error.get("message").getAsString());
+                            withoutKey(error.get("message").getAsString()));
                 }
                 case "interaction.completed" -> {
                     return finish(event.getAsJsonObject("interaction"), draft);
@@ -193,6 +202,11 @@ public final class Gemini implements Provider {
         return new UnavailableException("Gemini is overloaded or down right now (" + code + ").", true);
     }
 
+    /** Google repeats the key in some errors, such as for a suspended project. */
+    private static String withoutKey(String message) {
+        return message.replaceAll("(?i)(api[_ ]?key:\\s*)[^'\"\\s]+", "$1(hidden)").replaceAll("AIza[\\w-]+", "(hidden)");
+    }
+
     private static BuildException explainError(int httpStatus, String body) {
         if (httpStatus == 401 || body.contains("API_KEY_INVALID")) {
             return new BuildException("Gemini rejected your API key. Check keys.yml.");
@@ -215,7 +229,7 @@ public final class Gemini implements Provider {
                     .contains(error.get("code").getAsString())) {
                 return blocked(error.get("code").getAsString());
             }
-            message = error.get("message").getAsString();
+            message = withoutKey(error.get("message").getAsString());
         } catch (RuntimeException ignored) {
             // Not JSON; the status code is all we have.
         }

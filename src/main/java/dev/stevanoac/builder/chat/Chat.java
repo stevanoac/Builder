@@ -120,6 +120,7 @@ public final class Chat {
         command(to, "/build cancel", "Stop the design being made", ClickEvent.runCommand("/build cancel"));
         command(to, "/build undo", "Remove your last build", ClickEvent.runCommand("/build undo"));
         command(to, "/build save <name>", "Keep your last build as an object", ClickEvent.suggestCommand("/build save "));
+        command(to, "/builder settings", "Connections, model and limits", ClickEvent.runCommand("/builder settings"));
         command(to, "/builder model <name>", "Switch model", ClickEvent.suggestCommand("/builder model "));
         command(to, "/builder models", "List models", ClickEvent.runCommand("/builder models"));
         command(to, "/builder objects", "List your own objects", ClickEvent.runCommand("/builder objects"));

@@ -5,12 +5,14 @@ import dev.stevanoac.builder.ai.Models;
 import dev.stevanoac.builder.ai.Progress;
 import dev.stevanoac.builder.ai.provider.ChatGpt;
 import dev.stevanoac.builder.ai.provider.ChatGptLogin;
+import dev.stevanoac.builder.ai.provider.Gemini;
 import dev.stevanoac.builder.ai.request.DescribeRequest;
 import dev.stevanoac.builder.chat.Chat;
 import dev.stevanoac.builder.design.SavedObject;
 import dev.stevanoac.builder.error.BuildException;
 import dev.stevanoac.builder.storage.Descriptions;
 import dev.stevanoac.builder.storage.ObjectFolder;
+import dev.stevanoac.builder.storage.ReferenceFolder;
 import dev.stevanoac.builder.storage.Usage;
 import dev.stevanoac.commando.annotation.Command;
 import dev.stevanoac.commando.annotation.Default;
@@ -47,9 +49,10 @@ public final class BuilderCommand {
     private final ChatGpt chatGpt;
     private final Usage usage;
     private final Set<UUID> debugging;
+    private final SettingsWindow settings;
 
     public BuilderCommand(JavaPlugin plugin, Models models, Designer designer, ObjectFolder objects, Descriptions descriptions,
-                   ChatGptLogin login, ChatGpt chatGpt, Usage usage, Set<UUID> debugging) {
+                   ReferenceFolder references, ChatGptLogin login, Gemini gemini, ChatGpt chatGpt, Usage usage, Set<UUID> debugging) {
         this.plugin = plugin;
         this.models = models;
         this.designer = designer;
@@ -59,6 +62,7 @@ public final class BuilderCommand {
         this.chatGpt = chatGpt;
         this.usage = usage;
         this.debugging = debugging;
+        settings = new SettingsWindow(plugin, models, gemini, chatGpt, usage, objects, references, debugging, this::login, this::logout);
     }
 
     @Default(console = true)
@@ -76,10 +80,19 @@ public final class BuilderCommand {
         menu(sender);
     }
 
+    @Command(name = "settings", description = "Open the settings window")
+    public void settings(Player player) {
+        settings.open(player);
+    }
+
     @Command(name = "model", description = "Switch model")
     public void model(CommandSender sender, ModelName name) {
-        plugin.reloadConfig();
-        plugin.getConfig().set("model", name.id());
+        try {
+            models.editable().set("model", name.id());
+        } catch (BuildException e) {
+            Chat.error(sender, e.getMessage());
+            return;
+        }
         plugin.saveConfig();
         Chat.success(sender, "Model set to " + name.id() + ". It applies to the next build.");
         plugin.getLogger().info(sender.getName() + " changed the model to " + name.id());
