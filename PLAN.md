@@ -79,7 +79,8 @@ Each phase ends in something that works and is pushed to GitHub.
 | 5.4. Your builds | Outline before placing, history window, redo, building again elsewhere, debug that stays on, opening messages one by one | Done |
 | 5.5. Settings pages | Settings split into pages, a page of models for each service, and `/builder help` in pages with every command explained | Done |
 | 5.6. More services | OpenAI, Anthropic and OpenCode keys, help commands grouped by colour, README | A real key of each has built something (tested only against fake services so far) |
-| 6. Release (v1.0) | Licence, version 1.0, README with a disclaimer | Prepared. Released once the repo is public and has a v1.0 release |
+| 6. Release (v1.0) | Licence, version 1.0, README with a disclaimer | Done |
+| 6.1. Clearer outline (v1.1) | The outline is a box of glowing beams instead of particles, so it can be seen from far away | Done |
 
 Phase 4a is the real test of quality. If improved builds are still weak, change the approach before adding more. Claude can move earlier once the API credit is claimed, since it only needs a key.
 
@@ -157,7 +158,7 @@ Before this, one wrong block name threw away the whole design. The case seen so 
 
 ## Your builds (Phase 5.4)
 
-- **Outline:** a finished design first shows as a particle box, with [Place], [Move here] and [Discard]. Can be turned off in settings.
+- **Outline:** a finished design first shows as a box of glowing beams, with [Place], [Move here] and [Discard]. Can be turned off in settings.
 - **History:** a window with the last 10 builds: description, model, date and size, with [Teleport] and [Build again here]. Builds from before this phase have no model saved.
 - **Redo:** `/build redo` brings back the build that was just undone, without the AI, until something else is built.
 - Undo still only removes the newest build. Redo works through several undos in reverse order, but not after a restart.

@@ -16,7 +16,7 @@ A Paper plugin that builds what you describe. Type `/build a small stone watchto
 
 ## Install
 
-1. Run `mvn package` and copy `target/Builder-1.0.jar` into the server's `plugins` folder, next to WorldEdit.
+1. Run `mvn package` and copy `target/Builder-1.1.jar` into the server's `plugins` folder, next to WorldEdit.
 2. Start the server once, so it creates `plugins/Builder`.
 3. Connect a service.
 4. Type `/build` and what you want.
